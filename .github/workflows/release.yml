@@ -1,11 +1,13 @@
 name: Release
 
-# - push of a tag starting with "v" (e.g. v1.0.0): build and test the package, publish it to
-#   PyPI, create the GitHub release and publish the documentation to GitHub Pages
-# - push / pull request on main touching code, packaging or documentation: build and test the
-#   package and build the documentation, without publishing anything
-#   (path filters are not evaluated for tag pushes)
-# - manual run: build and test the package, build and publish the documentation
+# - push of a tag starting with "v" (e.g. v1.0.0): build and test the package, run the
+#   integration tests, publish it to PyPI, create the GitHub release and publish the
+#   documentation to GitHub Pages
+# - push / pull request on main touching code, tests, packaging or documentation: build and
+#   test the package, run the integration tests and build the documentation, without
+#   publishing anything (path filters are not evaluated for tag pushes)
+# - manual run: build and test the package, run the integration tests, build and publish the
+#   documentation
 on:
   workflow_dispatch:
 
@@ -21,6 +23,7 @@ on:
       - "overrides/**"
       - "tools/build_doc.py"
       - "src/**"
+      - "test/job-orders/**"
       - "pyproject.toml"
       - "README.md"
 
@@ -34,6 +37,7 @@ on:
       - "overrides/**"
       - "tools/build_doc.py"
       - "src/**"
+      - "test/job-orders/**"
       - "pyproject.toml"
       - "README.md"
 
@@ -97,11 +101,89 @@ jobs:
           path: dist/
           retention-days: 14
 
+  # Run the processor on the L0N test data set (the job orders of test/run_tests_with_l0n.sh:
+  # S1A/S1C/S1D, IW/EW/SM/WV, SLC/GRD, with and without L0N) on the self-hosted runners,
+  # where the input products and auxiliary files are mounted under S1_DENOISE_TDS.
+  # The job orders refer to the data with paths relative to test/, which are linked to the
+  # data set. The job fails if any run exits with an error or any product has a mean
+  # absolute error on denoising of 1 dB or more ("High mean absolute error" in the log).
+  integration_test_linux:
+    runs-on: k8s-runners
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
+
+    env:
+      S1_DENOISE_TDS: /data/integration_tests/s1-denoise/TDS
+
+    timeout-minutes: 120
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: test
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Select Python 3.12
+        working-directory: .
+        run: echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+
+      - name: Install package
+        working-directory: .
+        run: |
+          python --version
+          python -m pip install .
+          denoise --version
+
+      - name: Link test data set
+        run: |
+          for d in input-s1a input-s1c input-s1d aux-files; do
+            test -d "$S1_DENOISE_TDS/$d" || { echo "::error::Missing $S1_DENOISE_TDS/$d"; exit 1; }
+            ln -sfn "$S1_DENOISE_TDS/$d" "$d"
+          done
+
+      - name: Run integration tests
+        run: |
+          failed=()
+          for jo in job-orders/JobOrder.s1?-*.xml; do
+            [[ "$jo" == *-batch.xml ]] && continue
+            echo "::group::$jo"
+            denoise "$jo" || failed+=("$jo")
+            echo "::endgroup::"
+          done
+
+          status=0
+          for jo in "${failed[@]}"; do
+            echo "::error::denoise failed on $jo"
+            status=1
+          done
+          if ! grep -q "Mean absolute error on denoising" denoise.log; then
+            echo "::error::No mean absolute error computed"
+            status=1
+          fi
+          if grep "High mean absolute error on denoising" denoise.log; then
+            echo "::error::Mean absolute error on denoising of 1 dB or more"
+            status=1
+          fi
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-test-results
+          path: |
+            test/denoise.log
+            test/output/
+          retention-days: 14
+
   # Publish wheel and sdist to PyPI via Trusted Publishing (OIDC, no API token).
   # Requires the "pypi" environment on GitHub and a matching trusted publisher
   # configured on PyPI for project "s1-denoise" (workflow: release.yml, environment: pypi).
   pypi:
-    needs: build
+    needs: [build, integration_test_linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 

@@ -114,6 +114,7 @@ jobs:
       image: quay.io/pypa/manylinux_2_28_x86_64
 
     env:
+      PIP_ROOT_USER_ACTION: ignore
       S1_DENOISE_TDS: /data/integration_tests/s1-denoise/TDS
 
     timeout-minutes: 120
@@ -276,11 +277,12 @@ jobs:
           retention-days: 14
 
   # Publish the documentation on release tags (after the package is on PyPI)
-  # or on manual runs
+  # or on manual runs (after the integration tests have passed on every Python version)
   docs_publish:
-    needs: [docs_build, pypi]
+    needs: [docs_build, integration_test_linux, pypi]
     if: |
       always() && needs.docs_build.result == 'success' &&
+      needs.integration_test_linux.result == 'success' &&
       (needs.pypi.result == 'success' || github.event_name == 'workflow_dispatch')
 
     runs-on: ubuntu-latest

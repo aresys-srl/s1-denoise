@@ -107,6 +107,7 @@ jobs:
   # The job orders refer to the data with paths relative to test/, which are linked to the
   # data set. The job fails if any run exits with an error or any product has a mean
   # absolute error on denoising of 1 dB or more ("High mean absolute error" in the log).
+  # It runs in parallel on every supported Python version.
   integration_test_linux:
     runs-on: k8s-runners
     container:
@@ -116,6 +117,15 @@ jobs:
       S1_DENOISE_TDS: /data/integration_tests/s1-denoise/TDS
 
     timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
 
     defaults:
       run:
@@ -127,9 +137,11 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Select Python 3.12
+      - name: Select Python ${{ matrix.python }}
         working-directory: .
-        run: echo "/opt/python/cp312-cp312/bin" >> "$GITHUB_PATH"
+        run: echo "/opt/python/cp${MATRIX_PYTHON//./}-cp${MATRIX_PYTHON//./}/bin" >> "$GITHUB_PATH"
+        env:
+          MATRIX_PYTHON: ${{ matrix.python }}
 
       - name: Install package
         working-directory: .
@@ -173,7 +185,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: integration-test-results
+          name: integration-test-results-py${{ matrix.python }}
           path: |
             test/denoise.log
             test/output/

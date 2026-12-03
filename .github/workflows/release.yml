@@ -74,7 +74,7 @@ jobs:
             git ca-certificates python3 python3-venv python3-pip
 
       # Download the source code of the repository
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Build wheel and sdist in isolated virtualenv
       - name: Build wheel and sdist
@@ -104,7 +104,7 @@ jobs:
           /tmp/test-venv/bin/denoise --help
           /tmp/test-venv/bin/python -c "import s1_denoise.cli, s1_denoise.noise_profiles"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -150,7 +150,7 @@ jobs:
         working-directory: test
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -217,7 +217,7 @@ jobs:
             --summary "$GITHUB_STEP_SUMMARY" \
             "${args[@]}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: integration-test-results-py${{ matrix.python }}
@@ -243,7 +243,7 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -263,12 +263,12 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
@@ -292,7 +292,7 @@ jobs:
         shell: bash
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: integration-test-results-py${{ env.S1_DENOISE_REFERENCE_PYTHON }}
           path: artifact
@@ -321,11 +321,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -339,13 +339,13 @@ jobs:
           ls -la site/
 
       - name: Upload docs site
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docs-site
           path: site/
           retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docs-archive
           path: documentation*.zip
@@ -376,19 +376,19 @@ jobs:
 
     steps:
       - name: Download docs site
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: docs-site
           path: site
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

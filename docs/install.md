@@ -11,7 +11,7 @@ tags:
 
 !!! note "Requirements"
 
-    The S1 L1N processor requires a Python version **equal or higher than 3.11**.
+    The S1 L1N processor requires a Python version **from 3.11 to 3.14**: Python 3.15 is not supported yet by the `sentinel1decoder` dependency.
 
 The processor is delivered as a platform-independent Python package, exposing the `denoise` command line interface.
 All dependencies are automatically resolved from PyPI by `pip` at install time.

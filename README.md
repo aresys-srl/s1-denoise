@@ -1,7 +1,7 @@
 # Sentinel-1 Level 1 Noise Processor
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://python.org)
+[![Python 3.11-3.14](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](https://python.org)
 [![PyPI - Version](https://img.shields.io/pypi/v/s1-denoise)](https://pypi.org/project/s1-denoise/)
 [![Release CI](https://github.com/aresys-srl/s1-denoise/actions/workflows/release.yml/badge.svg)](https://github.com/aresys-srl/s1-denoise/actions/workflows/release.yml)
 
@@ -16,7 +16,7 @@ The S1 L1N Processor reconstructs the thermal noise range vectors of Sentinel-1 
 
 ## Installation
 
-Requires Python ≥ 3.11:
+Requires Python 3.11-3.14:
 
 ```bash
 pip install s1-denoise

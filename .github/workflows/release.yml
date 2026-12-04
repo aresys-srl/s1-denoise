@@ -123,11 +123,13 @@ jobs:
   #   S1_DENOISE_REFERENCE_ROOT (relative tolerance 1e-5) or any reference output is not
   #   produced. On release tags the differences are only reported, since the outputs of the
   #   new version become the next reference (see save_reference).
-  # It runs in parallel on every supported Python version.
+  # It runs in parallel on every supported Python version, in a manylinux_2_34 container so
+  # that pip installs the published sentinel1decoder wheels (manylinux_2_34 only) instead of
+  # building it from source.
   integration_test_linux:
     runs-on: k8s-runners
     container:
-      image: quay.io/pypa/manylinux_2_28_x86_64
+      image: quay.io/pypa/manylinux_2_34_x86_64
 
     env:
       PIP_ROOT_USER_ACTION: ignore
@@ -282,7 +284,7 @@ jobs:
     needs: pypi
     runs-on: k8s-runners
     container:
-      image: quay.io/pypa/manylinux_2_28_x86_64
+      image: quay.io/pypa/manylinux_2_34_x86_64
 
     env:
       S1_DENOISE_REFERENCE_PYTHON: "3.12"

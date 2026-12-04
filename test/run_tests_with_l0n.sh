@@ -25,6 +25,12 @@ denoise job-orders/JobOrder.s1c-iw-grd-l0n.xml
 denoise job-orders/JobOrder.s1c-iw-grd.xml
 denoise job-orders/JobOrder.s1c-iw-slc-l0n.xml
 denoise job-orders/JobOrder.s1c-iw-slc.xml
+denoise job-orders/JobOrder.s1c-sm-grd-l0n.xml
+denoise job-orders/JobOrder.s1c-sm-grd.xml
+denoise job-orders/JobOrder.s1c-sm-slc-l0n.xml
+denoise job-orders/JobOrder.s1c-sm-slc.xml
+denoise job-orders/JobOrder.s1c-wv-slc-l0n.xml
+denoise job-orders/JobOrder.s1c-wv-slc.xml
 
 # S1D
 denoise job-orders/JobOrder.s1d-ew-grd-l0n.xml
@@ -45,14 +51,11 @@ python3 - "$INPUT" "$OUTPUT" <<'EOF'
 import re
 import sys
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import pandas as pd
 
 log_path, csv_path = sys.argv[1:3]
 
-pid_re = re.compile(r" (\d+\.\d+\.\d+) \[(\d+)\] \[[A-Z]\] (.*)$")
+pid_re = re.compile(r" (\d+\.\d+\.\d+\S*) \[(\d+)\] \[[A-Z]\] (.*)$")
 out_re = re.compile(r"Written output to .*/(([^/_]+)_([^/_]+)_([A-Z]{3})\w_1\w\w([HV])_(\d{4})(\d\d)(\d\d)T[^/]*)/([^/]+\.xml)")
 file_re = re.compile(r"denoise-[^-]+-([^-]+)-[^-]+-([hv]{2})-")
 mae_re = re.compile(r"[Mm]ean absolute error on denoising: ([0-9eE+.\-]+) dB")
@@ -72,6 +75,13 @@ with open(log_path) as f:
         elif m := out_re.search(msg):
             product, mission, mode, prod_type, pol, year, month, day, filename = m.groups()
             subswath, channel = file_re.match(filename).groups()
+            # stripmap products are named after the beam (S1..S6): grouped as SM, with the beam as subswath
+            if re.fullmatch(r"S[1-6]", mode):
+                mode, subswath = "SM", subswath.upper()
+            elif subswath == mode.lower():
+                subswath = "merged"
+            else:
+                subswath = subswath.upper()
             current[pid] = {
                 "Product": product,
                 "Date of acquisition": f"{year}/{month}/{day}",
@@ -80,7 +90,7 @@ with open(log_path) as f:
                 "Type": prod_type,
                 "Dual polarization": channel.upper(),
                 "Polarization": pol,
-                "Subswath": "merged" if subswath == mode.lower() else subswath.upper(),
+                "Subswath": subswath,
                 "with L0N?": "yes" if pid in l0n_pids else "no",
                 "Version": version,
             }
@@ -99,42 +109,6 @@ df.to_csv(csv_path, index=False, float_format="%.2E")
 # Mean of the per-file MAE for each mission/mode/type, with and without L0N
 summary = df.groupby(["Mission", "Mode", "Type", "with L0N?"])["MAE [dB]"].mean().unstack("with L0N?")
 print(summary.to_string(float_format="%.2e"))
-
-COLORS = {"no": "#2a78d6", "yes": "#eb6834"}
-
-
-def bar_chart(data, title, path):
-    fig, ax = plt.subplots(figsize=(max(6, 1.1 * len(data)), 4.5))
-    x = range(len(data))
-    width = 0.38
-    for i, l0n in enumerate(["no", "yes"]):
-        if l0n in data:
-            ax.bar([k + (i - 0.5) * width for k in x], data[l0n], width * 0.95,
-                   color=COLORS[l0n], label=l0n)
-    ax.set_xticks(list(x))
-    ax.set_xticklabels(["\n".join(k) if isinstance(k, tuple) else k for k in data.index])
-    ax.set_ylabel("Mean absolute error [dB]")
-    ax.set_title(title)
-    ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.2e"))
-    ax.grid(axis="y", color="#e1e0d9", linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    ax.legend(title="with L0N?", frameon=False, loc="center left", bbox_to_anchor=(1, 0.5))
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    print(f"Saved {path}")
-
-
-for product in ("GRD", "SLC"):
-    if product in summary.index.get_level_values("Type"):
-        data = summary.xs(product, level="Type")
-        bar_chart(data, f"{product} - MAE on denoising", f"mae_{product.lower()}.png")
-
-all_data = summary.copy()
-all_data.index = [f"{product}\n{mode}\n{mission}" for mission, mode, product in summary.index]
-bar_chart(all_data, "GRD vs SLC - MAE on denoising", "mae_all.png")
 EOF
 
-echo "Done. See $OUTPUT and mae_*.png."
+echo "Done. See $OUTPUT; generate the figures with scripts/plot_validation.py."

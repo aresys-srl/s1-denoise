@@ -1,11 +1,14 @@
 name: Release
 
-# - push of a tag starting with "v" (e.g. v1.0.0): build and test the package, publish it to
-#   PyPI, create the GitHub release and publish the documentation to GitHub Pages
-# - push / pull request on main touching code, packaging or documentation: build and test the
-#   package and build the documentation, without publishing anything
-#   (path filters are not evaluated for tag pushes)
-# - manual run: build and test the package, build and publish the documentation
+# - push of a tag starting with "v" (e.g. v1.0.0): lint, build and test the package, run the
+#   integration tests, publish it to PyPI, create the GitHub release, save the outputs of the
+#   integration tests as reference for the next versions and publish the documentation to
+#   GitHub Pages
+# - push / pull request on main touching code, tests, packaging or documentation: lint, build and
+#   test the package, run the integration tests and build the documentation, without
+#   publishing anything (path filters are not evaluated for tag pushes)
+# - manual run: lint, build and test the package, run the integration tests, build and publish the
+#   documentation
 on:
   workflow_dispatch:
 
@@ -21,6 +24,8 @@ on:
       - "overrides/**"
       - "tools/build_doc.py"
       - "src/**"
+      - "test/job-orders/**"
+      - "test/check_results.py"
       - "pyproject.toml"
       - "README.md"
 
@@ -34,13 +39,44 @@ on:
       - "overrides/**"
       - "tools/build_doc.py"
       - "src/**"
+      - "test/job-orders/**"
+      - "test/check_results.py"
       - "pyproject.toml"
       - "README.md"
 
 permissions:
   contents: read
 
+env:
+  # Integration test data set (input products and auxiliary files) and reference outputs,
+  # one folder per released version, on the self-hosted runners
+  S1_DENOISE_TDS: /data/integration_tests/s1-denoise/TDS
+  S1_DENOISE_REFERENCE_ROOT: /data/integration_tests/s1-denoise/reference_results
+
 jobs:
+  # ---------------------------------------------------------------------------
+  # Lint
+  # ---------------------------------------------------------------------------
+  # Check formatting and lint rules with Ruff (configuration in pyproject.toml). The Ruff
+  # version is pinned, so that a new release with new rules or a different style does not
+  # break the workflow: bump it deliberately, together with any fix it requires.
+  ruff:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install ruff==0.17.6
+      - run: ruff --version
+      - run: ruff format --check --diff .
+      - run: ruff check --output-format github .
+
   # ---------------------------------------------------------------------------
   # Package
   # ---------------------------------------------------------------------------
@@ -61,7 +97,7 @@ jobs:
             git ca-certificates python3 python3-venv python3-pip
 
       # Download the source code of the repository
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Build wheel and sdist in isolated virtualenv
       - name: Build wheel and sdist
@@ -91,17 +127,135 @@ jobs:
           /tmp/test-venv/bin/denoise --help
           /tmp/test-venv/bin/python -c "import s1_denoise.cli, s1_denoise.noise_profiles"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
+          retention-days: 14
+
+  # Run the processor on the L0N test data set (the job orders of test/run_tests_with_l0n.sh:
+  # S1A/S1C/S1D, IW/EW/SM/WV, SLC/GRD, with and without L0N) on the self-hosted runners,
+  # where the input products and auxiliary files are mounted under S1_DENOISE_TDS.
+  # The job orders refer to the data with paths relative to test/, which are linked to the
+  # data set. The outputs and the log of each run are kept in results/<variant>/ and
+  # logs/<job order>.log, the variant being with-L0N or without-L0N, and checked by
+  # test/check_results.py, which writes a summary of the run. The job fails if:
+  # - any run exits with an error;
+  # - any product has a mean absolute error on denoising of 1 dB or more;
+  # - any output differs from the reference outputs of the latest version saved under
+  #   S1_DENOISE_REFERENCE_ROOT (relative tolerance 1e-5) or any reference output is not
+  #   produced. On release tags the differences are only reported, since the outputs of the
+  #   new version become the next reference (see save_reference).
+  # It runs in parallel on every supported Python version, in a manylinux_2_34 container so
+  # that pip installs the published sentinel1decoder wheels (manylinux_2_34 only) instead of
+  # building it from source.
+  integration_test_linux:
+    runs-on: k8s-runners
+    container:
+      image: quay.io/pypa/manylinux_2_34_x86_64
+
+    env:
+      PIP_ROOT_USER_ACTION: ignore
+
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+          # - "3.15"  # not yet supported by sentinel1decoder
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: test
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Select Python ${{ matrix.python }}
+        working-directory: .
+        run: echo "/opt/python/cp${MATRIX_PYTHON//./}-cp${MATRIX_PYTHON//./}/bin" >> "$GITHUB_PATH"
+        env:
+          MATRIX_PYTHON: ${{ matrix.python }}
+
+      - name: Install package
+        working-directory: .
+        run: |
+          python --version
+          python -m pip install .
+          denoise --version
+
+      - name: Link test data set
+        run: |
+          for d in input-s1a input-s1c input-s1d aux-files; do
+            test -d "$S1_DENOISE_TDS/$d" || { echo "::error::Missing $S1_DENOISE_TDS/$d"; exit 1; }
+            ln -sfn "$S1_DENOISE_TDS/$d" "$d"
+          done
+
+      # Runs with and without L0N write the same output files, so the outputs of each run
+      # are moved to the folder of its variant before the next run
+      - name: Run integration tests
+        run: |
+          mkdir -p logs results/with-L0N results/without-L0N
+          failed=()
+          for jo in job-orders/JobOrder.s1?-*.xml; do
+            [[ "$jo" == *-batch.xml ]] && continue
+            name=$(basename "$jo" .xml)
+            name=${name#JobOrder.}
+            if [[ "$name" == *-l0n ]]; then variant=with-L0N; else variant=without-L0N; fi
+
+            echo "::group::$name"
+            rm -rf output denoise.log
+            denoise "$jo" || failed+=("$name")
+            if [[ -f denoise.log ]]; then mv denoise.log "logs/$name.log"; fi
+            if [[ -d output ]]; then cp -r output/. "results/$variant/"; fi
+            echo "::endgroup::"
+          done
+
+          for name in "${failed[@]}"; do
+            echo "::error::denoise failed on $name"
+          done
+          [[ ${#failed[@]} -eq 0 ]]
+
+      - name: Check results
+        if: ${{ !cancelled() }}
+        env:
+          MATRIX_PYTHON: ${{ matrix.python }}
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            args+=(--exclude-version "${GITHUB_REF_NAME#v}" --reference-report-only)
+          fi
+          python check_results.py \
+            --logs logs \
+            --results results \
+            --reference-root "$S1_DENOISE_REFERENCE_ROOT" \
+            --rtol 1e-5 \
+            --title "Integration tests (Python $MATRIX_PYTHON)" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            "${args[@]}"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: integration-test-results-py${{ matrix.python }}
+          path: |
+            test/logs/
+            test/results/
           retention-days: 14
 
   # Publish wheel and sdist to PyPI via Trusted Publishing (OIDC, no API token).
   # Requires the "pypi" environment on GitHub and a matching trusted publisher
   # configured on PyPI for project "s1-denoise" (workflow: release.yml, environment: pypi).
   pypi:
-    needs: build
+    needs: [ruff, build, integration_test_linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 
@@ -114,7 +268,7 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -134,15 +288,56 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
+
+  # On release tags, once the package is on PyPI, save the outputs of the integration tests
+  # on Python S1_DENOISE_REFERENCE_PYTHON as reference outputs of the released version, in
+  # S1_DENOISE_REFERENCE_ROOT/<version>/{with-L0N,without-L0N}. An existing reference is never
+  # overwritten. The outputs are copied to a hidden temporary folder first, so that a partial
+  # copy is never taken as reference.
+  save_reference:
+    needs: pypi
+    runs-on: k8s-runners
+    container:
+      image: quay.io/pypa/manylinux_2_34_x86_64
+
+    env:
+      S1_DENOISE_REFERENCE_PYTHON: "3.12"
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: integration-test-results-py${{ env.S1_DENOISE_REFERENCE_PYTHON }}
+          path: artifact
+
+      - name: Save reference outputs
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          dest="$S1_DENOISE_REFERENCE_ROOT/$version"
+          if [[ -e "$dest" ]]; then
+            echo "::warning::$dest already exists: not overwritten"
+            exit 0
+          fi
+          tmp="$S1_DENOISE_REFERENCE_ROOT/.$version.tmp-$GITHUB_RUN_ID"
+          rm -rf "$tmp"
+          mkdir -p "$tmp"
+          cp -r artifact/results/with-L0N artifact/results/without-L0N "$tmp/"
+          mv "$tmp" "$dest"
+          for variant in with-L0N without-L0N; do
+            echo "$variant: $(find "$dest/$variant" -name '*.xml' | wc -l) files saved in $dest/$variant"
+          done
 
   # ---------------------------------------------------------------------------
   # Documentation
@@ -151,11 +346,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -169,24 +364,25 @@ jobs:
           ls -la site/
 
       - name: Upload docs site
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: docs-site
           path: site/
           retention-days: 14
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docs-archive
           path: documentation*.zip
           retention-days: 14
 
   # Publish the documentation on release tags (after the package is on PyPI)
-  # or on manual runs
+  # or on manual runs (after the integration tests have passed on every Python version)
   docs_publish:
-    needs: [docs_build, pypi]
+    needs: [docs_build, integration_test_linux, pypi]
     if: |
       always() && needs.docs_build.result == 'success' &&
+      needs.integration_test_linux.result == 'success' &&
       (needs.pypi.result == 'success' || github.event_name == 'workflow_dispatch')
 
     runs-on: ubuntu-latest
@@ -205,19 +401,19 @@ jobs:
 
     steps:
       - name: Download docs site
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: docs-site
           path: site
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

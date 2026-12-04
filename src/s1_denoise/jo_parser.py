@@ -8,22 +8,43 @@ Provides the ``JobOrder`` class, which extracts processor configuration, input p
 references (AUX_PP1, AUX_CAL, AUX_INS) and the output path, with coherence checks against the product manifest.
 Also includes utilities to match L1 products with their corresponding L0N files.
 """
- 
-import xmltodict
-import sys
-from pathlib import Path
-import xml.etree.ElementTree as ET
 
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import xmltodict
+
+from s1_denoise.exceptions import InputNotFoundError, JobOrderError
 from s1_denoise.logger import denoise_logger
 
-FIELDS                  = ["Processor_Name", "Version", "Stdout_Log_Level", "Stderr_Log_Level", "Test", "Breakpoint_Enable"]
-INPUT_L0N_FILES         = ["IW_RAW__0N", "EW_RAW__0N"]
-INPUT_PROCESSING_FILES  = ["IW_SLC__1A", "IW_SLC__1S", "EW_SLC__1A", "EW_SLC__1S", 
-                           "IW_GRDH_1A", "IW_GRDH_1S", "IW_GRDM_1A", "IW_GRDM_1S",
-                           "EW_GRDH_1A", "EW_GRDH_1S", "EW_GRDM_1A", "EW_GRDM_1S"]
-INPUT_AUX_FILES         = ["AUX_PP1", "AUX_CAL", "AUX_INS"]
-INPUT_FILE_TYPES        = INPUT_L0N_FILES + INPUT_PROCESSING_FILES + INPUT_AUX_FILES
-OUTPUT_FILES_TYPES      = ["DENOISE"]
+FIELDS = ["Processor_Name", "Version", "Stdout_Log_Level", "Stderr_Log_Level", "Test", "Breakpoint_Enable"]
+INPUT_L0N_FILES = ["IW_RAW__0N", "EW_RAW__0N", "SM_RAW__0N", "WV_RAW__0N"]
+INPUT_PROCESSING_FILES = [
+    "IW_SLC__1A",
+    "IW_SLC__1S",
+    "IW_GRDH_1A",
+    "IW_GRDH_1S",
+    "IW_GRDM_1A",
+    "IW_GRDM_1S",
+    "EW_SLC__1A",
+    "EW_SLC__1S",
+    "EW_GRDH_1A",
+    "EW_GRDH_1S",
+    "EW_GRDM_1A",
+    "EW_GRDM_1S",
+    "SM_SLC__1A",
+    "SM_SLC__1S",
+    "SM_GRDH_1A",
+    "SM_GRDH_1S",
+    "SM_GRDM_1A",
+    "SM_GRDM_1S",
+    "WV_SLC__1A",
+    "WV_SLC__1S",
+]
+INPUT_AUX_FILES = ["AUX_PP1", "AUX_CAL", "AUX_INS"]
+INPUT_FILE_TYPES = INPUT_L0N_FILES + INPUT_PROCESSING_FILES + INPUT_AUX_FILES
+OUTPUT_FILES_TYPES = ["DENOISE"]
+
 
 def xml_to_dict(xml_path: str):
     """
@@ -43,18 +64,14 @@ def xml_to_dict(xml_path: str):
     dict
         Nested dictionary representation of the XML document.
     """
-    with open(xml_path, "r", encoding="utf-8") as f:
+    with open(xml_path, encoding="utf-8") as f:
         xml_content = f.read()
-    
+
     # parse XML, enabling list detection
-    parsed = xmltodict.parse(xml_content, force_list={
-        "Dynamic_Processing_Parameter",
-        "Ipf_Proc",
-        "Input",
-        "Output",
-        "File_Name"
-    })
-    
+    parsed = xmltodict.parse(
+        xml_content, force_list={"Dynamic_Processing_Parameter", "Ipf_Proc", "Input", "Output", "File_Name"}
+    )
+
     # remove XML attributes like 'count' if you don’t need them
     def strip_attributes(obj):
         """Recursively remove keys starting with ``@`` (XML attributes) from dicts and lists."""
@@ -67,14 +84,14 @@ def xml_to_dict(xml_path: str):
 
     return strip_attributes(parsed)
 
+
 class JobOrder:
     """
     Parsed content of a Sentinel-1 Job Order XML file.
 
     On construction the Job Order is parsed and validated: the AUX_PP1, AUX_CAL and AUX_INS inputs must be present,
     the output path must not lie inside any input path, the L0N and auxiliary inputs must exist on disk and each
-    L1 input product must contain a ``manifest.safe``. Any failure is logged and terminates the process with exit
-    code 128.
+    L1 input product must contain a ``manifest.safe``. Any failure raises a `DenoiseError` subclass.
 
     Parameters
     ----------
@@ -90,9 +107,10 @@ class JobOrder:
     input_files : list of dict
         All ``Input`` entries of the first ``Ipf_Proc``.
     input_files_to_process : list of dict
-        ``Input`` entries whose ``File_Type`` is an L1 product type (L1A/L1S SLC and GRD in IW/EW modes).
+        ``Input`` entries whose ``File_Type`` is an L1 product type (L1A/L1S SLC and GRD in IW, EW and Stripmap
+        modes, L1A/L1S SLC in Wave mode).
     input_l0n_files : list of pathlib.Path
-        Paths of the L0N input products (``IW_RAW__0N``, ``EW_RAW__0N``).
+        Paths of the L0N input products (``IW_RAW__0N``, ``EW_RAW__0N``, ``SM_RAW__0N``, ``WV_RAW__0N``).
     aux_pp1_filepath : pathlib.Path
         Path of the AUX_PP1 auxiliary file.
     aux_cal_filepath : pathlib.Path
@@ -104,66 +122,64 @@ class JobOrder:
 
     Raises
     ------
-    RuntimeError
-        If ``joborder_path`` does not have an ``.xml`` suffix.
-    SystemExit
-        With code 128 if any of the validation checks fails.
+    JobOrderError
+        If ``joborder_path`` does not have an ``.xml`` suffix, an auxiliary file is missing from the Job Order or the
+        output path lies inside an input path.
+    InputNotFoundError
+        If an input product, auxiliary file or ``manifest.safe`` does not exist on disk.
     """
 
     def __init__(self, joborder_path: Path):
         """Parse the Job Order file and validate its content."""
 
         if joborder_path.suffix != ".xml":
-            raise RuntimeError(f"Job order {joborder_path} file is not an .xml file")
+            raise JobOrderError(f"Job order {joborder_path} file is not an .xml file")
         else:
             data = xml_to_dict(joborder_path)
 
         # IPF conf
-        ipf_conf = data['Ipf_Job_Order']['Ipf_Conf']
-        self.mission_id = ipf_conf['List_of_Dynamic_Processing_Parameters']['Dynamic_Processing_Parameter'][0]['Value']
-        self.log_level = ipf_conf['Stdout_Log_Level']
+        ipf_conf = data["Ipf_Job_Order"]["Ipf_Conf"]
+        self.mission_id = ipf_conf["List_of_Dynamic_Processing_Parameters"]["Dynamic_Processing_Parameter"][0]["Value"]
+        self.log_level = ipf_conf["Stdout_Log_Level"]
 
         # IPF input files
-        ipf_proc = data['Ipf_Job_Order']['List_of_Ipf_Procs']['Ipf_Proc'][0]
-        self.input_files = ipf_proc['List_of_Inputs']['Input']
-        self.input_files_to_process = [ elem for elem in self.input_files if elem['File_Type'] in INPUT_PROCESSING_FILES ]
-        self.input_l0n_files = [Path(elem['List_of_File_Names']['File_Name'][0]) for elem in self.input_files if elem['File_Type'] in INPUT_L0N_FILES]
+        ipf_proc = data["Ipf_Job_Order"]["List_of_Ipf_Procs"]["Ipf_Proc"][0]
+        self.input_files = ipf_proc["List_of_Inputs"]["Input"]
+        self.input_files_to_process = [elem for elem in self.input_files if elem["File_Type"] in INPUT_PROCESSING_FILES]
+        self.input_l0n_files = [
+            Path(elem["List_of_File_Names"]["File_Name"][0])
+            for elem in self.input_files
+            if elem["File_Type"] in INPUT_L0N_FILES
+        ]
 
         # auxiliary files
-        pp1_list = [elem for elem in self.input_files if elem['File_Type'] == "AUX_PP1"]
+        pp1_list = [elem for elem in self.input_files if elem["File_Type"] == "AUX_PP1"]
         if len(pp1_list) != 0:
-            self.aux_pp1_filepath = Path(pp1_list[0]['List_of_File_Names']['File_Name'][0])
+            self.aux_pp1_filepath = Path(pp1_list[0]["List_of_File_Names"]["File_Name"][0])
             denoise_logger.info(f"AUX_PP1: {self.aux_pp1_filepath}")
         else:
-            denoise_logger.error("Missing AUX_PP1 file in Job Order. Aborting...")
-            sys.exit(128)
+            raise JobOrderError("Missing AUX_PP1 file in Job Order")
 
-        cal_list = [elem for elem in self.input_files if elem['File_Type'] == "AUX_CAL"]
+        cal_list = [elem for elem in self.input_files if elem["File_Type"] == "AUX_CAL"]
         if len(cal_list) != 0:
-            self.aux_cal_filepath = Path(cal_list[0]['List_of_File_Names']['File_Name'][0])
+            self.aux_cal_filepath = Path(cal_list[0]["List_of_File_Names"]["File_Name"][0])
             denoise_logger.info(f"AUX_CAL: {self.aux_cal_filepath}")
         else:
-            denoise_logger.error("Missing AUX_CAL file in Job Order. Aborting...")
-            sys.exit(128)
+            raise JobOrderError("Missing AUX_CAL file in Job Order")
 
-        ins_list = [elem for elem in self.input_files if elem['File_Type'] == "AUX_INS"]
+        ins_list = [elem for elem in self.input_files if elem["File_Type"] == "AUX_INS"]
         if len(ins_list) != 0:
-            self.aux_ins_filepath = Path(ins_list[0]['List_of_File_Names']['File_Name'][0])
+            self.aux_ins_filepath = Path(ins_list[0]["List_of_File_Names"]["File_Name"][0])
             denoise_logger.info(f"AUX_INS: {self.aux_ins_filepath}")
         else:
-            denoise_logger.error("Missing AUX_INS file in Job Order. Aborting...")
-            sys.exit(128)
+            raise JobOrderError("Missing AUX_INS file in Job Order")
 
         # output filepath
-        self.output_path = Path(ipf_proc['List_of_Outputs']['Output'][0]['File_Name'][0])
+        self.output_path = Path(ipf_proc["List_of_Outputs"]["Output"][0]["File_Name"][0])
         # the processor must not be able to write inside input folders
-        input_dirs = [Path(f['List_of_File_Names']['File_Name'][0]) for f in self.input_files]
-        if any(
-            self.output_path == input_dir or self.output_path.is_relative_to(input_dir)
-            for input_dir in input_dirs
-        ):
-            denoise_logger.error("Cannot write results in input folders. Aborting...")
-            sys.exit(128)
+        input_dirs = [Path(f["List_of_File_Names"]["File_Name"][0]) for f in self.input_files]
+        if any(self.output_path == input_dir or self.output_path.is_relative_to(input_dir) for input_dir in input_dirs):
+            raise JobOrderError("Cannot write results in input folders")
 
         self.check_input_files_exist()
         self.check_manifest_file()
@@ -172,12 +188,10 @@ class JobOrder:
         """
         Check that the L0N input products and the auxiliary files exist on disk.
 
-        Every missing file is logged before exiting.
-
         Raises
         ------
-        SystemExit
-            With code 128 if at least one file is missing.
+        InputNotFoundError
+            If at least one file is missing; the message lists all the missing files.
         """
         missing = []
 
@@ -190,9 +204,7 @@ class JobOrder:
                 missing.append(f)
 
         if missing:
-            for f in missing:
-                denoise_logger.error(f"Input file not found: {f}")
-            sys.exit(128)
+            raise InputNotFoundError("Input file(s) not found: " + ", ".join(str(f) for f in missing))
 
     def check_manifest_file(self):
         """
@@ -204,27 +216,23 @@ class JobOrder:
 
         Raises
         ------
-        SystemExit
-            With code 128 if a product directory or its manifest file does not exist.
+        InputNotFoundError
+            If a product directory or its manifest file does not exist.
         """
-    
+
         for prod in self.input_files_to_process:
-            prod_name = Path(prod['List_of_File_Names']['File_Name'][0])
+            prod_name = Path(prod["List_of_File_Names"]["File_Name"][0])
             manifest_path = prod_name / "manifest.safe"
 
             if not prod_name.exists():
-                denoise_logger.error(f"Input product not found: {prod_name}. Aborting...")
-                sys.exit(128)
+                raise InputNotFoundError(f"Input product not found: {prod_name}")
             if not manifest_path.exists():
-                denoise_logger.error(f"Manifest file not found: {manifest_path}. Aborting...")
-                sys.exit(128)
+                raise InputNotFoundError(f"Manifest file not found: {manifest_path}")
 
             tree = ET.parse(manifest_path)
             root = tree.getroot()
 
-            ns = {
-                "safe": "http://www.esa.int/safe/sentinel-1.0"
-            }
+            ns = {"safe": "http://www.esa.int/safe/sentinel-1.0"}
 
             jo_aux_files = {
                 "AUX_INS": self.aux_ins_filepath.name,
@@ -241,9 +249,11 @@ class JobOrder:
                     checked_roles.add(role)
 
             for role in jo_aux_files.keys() - checked_roles:
-                denoise_logger.warning(f"{role} not referenced in the manifest of {prod_name.stem}: "
-                                       f"cannot verify that {jo_aux_files[role]} was used to process the input data.")
-    
+                denoise_logger.warning(
+                    f"{role} not referenced in the manifest of {prod_name.stem}: "
+                    f"cannot verify that {jo_aux_files[role]} was used to process the input data."
+                )
+
     def check_coherence(self, manifest, jo_aux_file, prod):
         """
         Log a warning if the auxiliary file used to generate a product differs from the Job Order one.
@@ -258,7 +268,11 @@ class JobOrder:
             Product name, used in the warning message.
         """
         if manifest != jo_aux_file:
-            denoise_logger.warning(f"Using {jo_aux_file} for {prod}, while input data was processed with {manifest}. Calculated error could not be precise.")
+            denoise_logger.warning(
+                f"Using {jo_aux_file} for {prod}, while input data was processed with {manifest}. "
+                "Calculated error could not be precise."
+            )
+
 
 def _safe_name_fields(safe_path: Path):
     """
@@ -275,7 +289,7 @@ def _safe_name_fields(safe_path: Path):
         Mission, acquisition mode, absolute orbit number and mission datatake ID.
     """
     name = safe_path.stem
-    parts = name.split('_')
+    parts = name.split("_")
     return name[0:3].upper(), name[4:6].upper(), parts[-3], parts[-2].upper()
 
 
@@ -307,4 +321,4 @@ def find_l0n(l1a: Path, l0n_list) -> Path | None:
     if len(matches) > 1:
         denoise_logger.warning(f"Multiple L0N products match {l1a.stem}: using {matches[0].stem}")
 
-    return matches[0] if matches else None # give back first match
+    return matches[0] if matches else None  # give back first match

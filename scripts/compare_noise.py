@@ -7,14 +7,15 @@ Prints the mean and maximum absolute errors in dB and saves to ``compare-noise-p
 and range profiles at a few azimuth times.
 """
 
-import numpy as np
 import argparse
 import sys
-import matplotlib.pyplot as plt
-from pathlib import Path
 from math import nan
+from pathlib import Path
 
-from s1_denoise.error_calculation import compare_noise, DN_VALUES
+import matplotlib.pyplot as plt
+import numpy as np
+
+from s1_denoise.error_calculation import DN_VALUES, compare_noise
 from s1_denoise.utils import linear_to_db
 
 OUTPUT_DIR = Path("compare-noise-plots")
@@ -48,18 +49,10 @@ def plot_2d(common_pixels, common_times_sec, diff_db, out_name, colorbar, pol, s
     if colorbar is not None:
         vmax = colorbar
     else:
-        vmax = np.nanmax(np.abs(diff_db))  
-    vmin = -vmax # symmetric range
+        vmax = np.nanmax(np.abs(diff_db))
+    vmin = -vmax  # symmetric range
 
-    plt.pcolormesh(
-        common_pixels,
-        common_times_sec,
-        diff_db,
-        shading="auto",
-        cmap="RdBu",
-        vmax=vmax,
-        vmin=vmin
-    )
+    plt.pcolormesh(common_pixels, common_times_sec, diff_db, shading="auto", cmap="RdBu", vmax=vmax, vmin=vmin)
     plt.colorbar(label="Noise difference [dB]")
     plt.xlabel("Range pixel")
     plt.ylabel("Azimuth time from acquisition start [s]")
@@ -67,7 +60,9 @@ def plot_2d(common_pixels, common_times_sec, diff_db, out_name, colorbar, pol, s
         plt.title(f"Denoising results ({pol})", weight="bold", pad=25, fontsize=14)
     else:
         plt.title(f"Denoising results ({pol}, {subswath})", weight="bold", pad=25, fontsize=14)
-    plt.gca().text(0.5, 1.02, f"{out_name}", transform=plt.gca().transAxes, ha="center", fontsize=10, fontfamily="monospace")
+    plt.gca().text(
+        0.5, 1.02, f"{out_name}", transform=plt.gca().transAxes, ha="center", fontsize=10, fontfamily="monospace"
+    )
 
     plt.tight_layout()
     out_path = OUTPUT_DIR / "whole_raster.png"
@@ -80,8 +75,8 @@ def plot_cut_profiles(common_pixels, f_noise, f_denoise, cut_times_sec, product_
     """
     Plot the 1D noise range profiles and their difference at the given azimuth times.
 
-    One figure per azimuth time is saved as ``cut_profile_<t>s.png``: the top panel shows nominal and reconstructed noise
-    in dB, the bottom panel their difference, where points with a jump larger than 0.01 dB between adjacent pixels
+    One figure per azimuth time is saved as ``cut_profile_<t>s.png``: the top panel shows nominal and reconstructed
+    noise in dB, the bottom panel their difference, where points with a jump larger than 0.01 dB between adjacent pixels
     (subswath transitions) are masked.
 
     Parameters
@@ -124,7 +119,7 @@ def plot_cut_profiles(common_pixels, f_noise, f_denoise, cut_times_sec, product_
 
         # Plot
         fig, axs = plt.subplots(2, 1, figsize=(8, 9), sharex=True)
-        fig.suptitle(f"{product_name}", fontfamily = "monospace", fontweight="bold")
+        fig.suptitle(f"{product_name}", fontfamily="monospace", fontweight="bold")
 
         # Top panel: original vs denoised
         axs[0].plot(common_pixels, noise_db, label="noise", linestyle="--")
@@ -138,7 +133,7 @@ def plot_cut_profiles(common_pixels, f_noise, f_denoise, cut_times_sec, product_
         axs[0].grid(True)
 
         # Bottom panel: difference (remove swath jumps)
-        deriv = (diff_db[1:] - diff_db[:-1])
+        deriv = diff_db[1:] - diff_db[:-1]
         deriv = np.insert(deriv, 0, 0.0)
         mask = abs(deriv) > 0.01
 
@@ -175,9 +170,7 @@ def main():
         If the two files refer to different subswaths, product types or polarizations (exit code 128).
     """
 
-    parser = argparse.ArgumentParser(
-        description="Compare two Sentinel-1 noise XML files (GRD or SLC)"
-    )
+    parser = argparse.ArgumentParser(description="Compare two Sentinel-1 noise XML files (GRD or SLC)")
 
     parser.add_argument("noise_file", type=Path, help="Nominal noise XML")
     parser.add_argument("denoise_file", type=Path, help="Candidate denoise XML")
@@ -191,7 +184,7 @@ def main():
 
     parts_noise = args.noise_file.stem.split("-")
     parts_denoise = args.denoise_file.stem.split("-")
-    
+
     subswath = parts_noise[2].upper()
     prod_type = parts_noise[3].upper()
     pol = parts_noise[4].upper()
@@ -218,14 +211,16 @@ def main():
 
     print(f"Mode: {mode}\nProduct type: {prod_type}")
 
-    common_pixels, common_times_sec, diff_db, f1, f2, mean_error, max_error = compare_noise(args.noise_file, args.denoise_file, dn)
+    common_pixels, common_times_sec, diff_db, f1, f2, mean_error, max_error = compare_noise(
+        args.noise_file, args.denoise_file, dn
+    )
     print(f"Absolute mean error on denoising: {mean_error:.2e} dB")
     print(f"Maximum absolute error on denoising: {max_error:.2e} dB")
 
     plot_2d(common_pixels, common_times_sec, diff_db, product_name, args.colorbar, pol, subswath, prod_type)
 
     # azimuth cut times in seconds
-    cut_times_sec = np.linspace(1, max(common_times_sec), 6, endpoint=False)[1:]  
+    cut_times_sec = np.linspace(1, max(common_times_sec), 6, endpoint=False)[1:]
     plot_cut_profiles(common_pixels, f1, f2, cut_times_sec, product_name, dn, pol, subswath, prod_type)
 
 

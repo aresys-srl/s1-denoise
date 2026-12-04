@@ -9,12 +9,14 @@ Handles the reading of calibration parameters, processing parameters, applicatio
 references, exposing them through dedicated getter methods for use in the denoising pipeline.
 """
 
-from lxml import etree 
 from pathlib import Path
-import numpy as np
-import sys
 
+import numpy as np
+from lxml import etree
+
+from s1_denoise.exceptions import InvalidInputError
 from s1_denoise.logger import denoise_logger
+
 
 class AuxiliaryFiles:
     """
@@ -54,16 +56,16 @@ class AuxiliaryFiles:
 
     Raises
     ------
-    SystemExit
-        If any of the auxiliary files contains no usable entries (exit code 128).
+    InvalidInputError
+        If any of the auxiliary files contains no usable entries.
     """
-    
+
     def __init__(self, mission_id, pp1_path: Path, cal_path: Path, ins_path: Path):
-        
+
         self.mission_id = mission_id
-        self.pp1_filepath = pp1_path / f'data/{self.mission_id.lower()}-aux-pp1.xml'
-        self.cal_filepath = cal_path / f'data/{self.mission_id.lower()}-aux-cal.xml'
-        self.ins_filepath = ins_path / f'data/{self.mission_id.lower()}-aux-ins.xml'
+        self.pp1_filepath = pp1_path / f"data/{self.mission_id.lower()}-aux-pp1.xml"
+        self.cal_filepath = cal_path / f"data/{self.mission_id.lower()}-aux-cal.xml"
+        self.ins_filepath = ins_path / f"data/{self.mission_id.lower()}-aux-ins.xml"
 
         self.calibration_parameters = {}
         self.read_from_aux_cal()
@@ -77,20 +79,19 @@ class AuxiliaryFiles:
         self.azimuth_steering_rates = {}
         self.read_from_aux_ins()
 
-
     def read_from_aux_cal(self):
         """
         Read the calibration parameters from the AUX_CAL file into `calibration_parameters`.
 
-        For each ``(swath, polarisation)``, the azimuth antenna pattern values and count, the azimuth angle increment, the
-        noise calibration factor and the absolute calibration constant are stored.
+        For each ``(swath, polarisation)``, the azimuth antenna pattern values and count, the azimuth angle increment,
+        the noise calibration factor and the absolute calibration constant are stored.
 
         Raises
         ------
-        SystemExit
-            If no calibration parameters are found (exit code 128).
+        InvalidInputError
+            If no calibration parameters are found.
         """
-        
+
         tree = etree.parse(self.cal_filepath.resolve())
         root = tree.getroot()
 
@@ -101,31 +102,30 @@ class AuxiliaryFiles:
             aap_values_text = aap_values.text.strip()
 
             self.calibration_parameters[(swath, polarisation)] = {
-                "aap_gain_count": int(aap_values.attrib['count']),
+                "aap_gain_count": int(aap_values.attrib["count"]),
                 "aap_gain": [float(val) for val in aap_values_text.split()],
                 "azi_angle_incr": float(cal_params.find("azimuthAntennaPattern/azimuthAngleIncrement").text),
                 "noise_calibration_factor": float(cal_params.find("noiseCalibrationFactor").text),
-                "absolute_calibration_constant": float(cal_params.find("absoluteCalibrationConstant").text)
+                "absolute_calibration_constant": float(cal_params.find("absoluteCalibrationConstant").text),
             }
 
         # if no matching swath/polarisation is found
         if not self.calibration_parameters:
-            denoise_logger.error(f"Error reading calibration file. Aborting...")
-            sys.exit(128)
-    
+            raise InvalidInputError(f"No calibration parameters found in AUX_CAL file {self.cal_filepath}")
+
     def read_from_aux_pp1(self):
         """
         Read the application LUTs and the processing parameters from the AUX_PP1 file.
 
-        Scaling LUTs are stored in `app_lut_values`; the per-swath gains (``swathParams``) and azimuth window coefficients
-        (``azimuthParams``) are stored in `processing_parameters`.
+        Scaling LUTs are stored in `app_lut_values`; the per-swath gains (``swathParams``) and azimuth window
+        coefficients (``azimuthParams``) are stored in `processing_parameters`.
 
         Raises
         ------
-        SystemExit
-            If no processing parameters are found (exit code 128).
+        InvalidInputError
+            If no processing parameters are found.
         """
-        
+
         tree = etree.parse(self.pp1_filepath.resolve())
         root = tree.getroot()
 
@@ -142,40 +142,36 @@ class AuxiliaryFiles:
                 values_text = lut.findtext("values")
                 values = [float(v) for v in values_text.split()] if values_text else []
 
-                scaling_luts.append({
-                    "outputPixels": output_pixels,
-                    "incidenceAngleStart": inc_angle_start,
-                    "angleIncrement": angle_increment,
-                    "values": values
-                })
+                scaling_luts.append(
+                    {
+                        "outputPixels": output_pixels,
+                        "incidenceAngleStart": inc_angle_start,
+                        "angleIncrement": angle_increment,
+                        "values": values,
+                    }
+                )
 
-            self.app_lut_values.update({
-                app_id: scaling_luts
-            })
+            self.app_lut_values.update({app_id: scaling_luts})
 
         # Find the calibrationParams
         for product in root.findall(".//product"):
             prod_id = product.find("productId").text
-                
-            for swath_param in product.findall(".//swathParams"): # swathParams is present only in slcProcParams
+
+            for swath_param in product.findall(".//swathParams"):  # swathParams is present only in slcProcParams
                 swath = swath_param.find("swath").text
 
                 # for pol in pp1_gain_map:
-                self.processing_parameters[(prod_id, swath)] = {
-                    "gain": list(swath_param.find("gain").text.split())                    
-                }          
+                self.processing_parameters[(prod_id, swath)] = {"gain": list(swath_param.find("gain").text.split())}
 
-            for azi_param in product.findall('.//azimuthParams'): # azimuthParams is present only in postProcParams
+            for azi_param in product.findall(".//azimuthParams"):  # azimuthParams is present only in postProcParams
                 swath = azi_param.find("swath").text
-                self.processing_parameters[(prod_id, swath)].update({
-                    "alpha_value": float(azi_param.find('windowCoefficient').text)
-                })
-            
+                self.processing_parameters[(prod_id, swath)].update(
+                    {"alpha_value": float(azi_param.find("windowCoefficient").text)}
+                )
 
         # if no matching swath/polarisation is found
         if not self.processing_parameters:
-            denoise_logger.error(f"Error reading PP1 file. Aborting...")
-            sys.exit(128)
+            raise InvalidInputError(f"No processing parameters found in AUX_PP1 file {self.pp1_filepath}")
 
     def read_from_aux_ins(self):
         """
@@ -186,10 +182,10 @@ class AuxiliaryFiles:
 
         Raises
         ------
-        SystemExit
-            If no internal calibration parameters are found (exit code 128).
+        InvalidInputError
+            If no internal calibration parameters are found.
         """
-        
+
         tree = etree.parse(self.ins_filepath.resolve())
         root = tree.getroot()
 
@@ -199,28 +195,25 @@ class AuxiliaryFiles:
             pg_ref = int_cal_param.find("pgReference")
             expected_noise = int_cal_param.find("noise")
 
-            self.pg_references.update({
-                (swath, pol): pg_ref
-            })
+            self.pg_references.update({(swath, pol): pg_ref})
 
-            self.expected_noise_values.update({
-                (swath, pol): expected_noise
-            })
+            self.expected_noise_values.update({(swath, pol): expected_noise})
 
         for swath_param in root.findall(".//swathParams"):
             swath = swath_param.findtext("swath")
             steering_rate = swath_param.findtext("radarParams/azimuthSteeringRate")
 
             if steering_rate is not None:
-                self.azimuth_steering_rates.update({
-                    swath: float(steering_rate)     # [deg/s]
-                })
+                self.azimuth_steering_rates.update(
+                    {
+                        swath: float(steering_rate)  # [deg/s]
+                    }
+                )
 
         # if no matching swath/polarisation is found
         if not self.pg_references:
-            denoise_logger.error(f"Error reading INS file. Aborting...")
-            sys.exit(128)
-    
+            raise InvalidInputError(f"No internal calibration parameters found in AUX_INS file {self.ins_filepath}")
+
     def get_gain_from_pp1(self, product_id, subswath, pol):
         """
         Return the processing gain from AUX_PP1 for a product type, subswath and polarization.
@@ -240,18 +233,13 @@ class AuxiliaryFiles:
             Gain value.
         """
 
-        pp1_gain_map = {
-            "HH": 0,
-            "HV": 1,
-            "VV": 2,
-            "VH": 3
-        }
+        pp1_gain_map = {"HH": 0, "HV": 1, "VV": 2, "VH": 3}
 
-        gain_value = float(self.processing_parameters.get((product_id, subswath))['gain'][pp1_gain_map[pol]])
+        gain_value = float(self.processing_parameters.get((product_id, subswath))["gain"][pp1_gain_map[pol]])
         denoise_logger.debug(f"Gain value from AUX_PP1: {gain_value}")
 
         return gain_value
-    
+
     def get_alpha_from_pp1(self, product_id, subswath):
         """
         Return the azimuth window coefficients (``windowCoefficient``) from AUX_PP1.
@@ -271,8 +259,8 @@ class AuxiliaryFiles:
             Window coefficient of the SLC product of the same mode (``<mode>_SLC__1``).
         """
 
-        alpha_value = float(self.processing_parameters.get((product_id, subswath))['alpha_value'])
-        slc_alpha_value = float(self.processing_parameters.get((product_id[:2] + '_SLC__1', subswath))['alpha_value'])
+        alpha_value = float(self.processing_parameters.get((product_id, subswath))["alpha_value"])
+        slc_alpha_value = float(self.processing_parameters.get((product_id[:2] + "_SLC__1", subswath))["alpha_value"])
         denoise_logger.debug(f"Window coefficient for {product_id}, {subswath}: {alpha_value}")
 
         return alpha_value, slc_alpha_value
@@ -294,7 +282,7 @@ class AuxiliaryFiles:
             Absolute calibration constant.
         """
 
-        acf = float(self.calibration_parameters.get((swath, polarisation))['absolute_calibration_constant'])
+        acf = float(self.calibration_parameters.get((swath, polarisation))["absolute_calibration_constant"])
         return acf
 
     def get_noise_cal(self, swath: str, polarisation: str) -> float:
@@ -314,9 +302,9 @@ class AuxiliaryFiles:
             Noise calibration factor.
         """
 
-        k_n = float(self.calibration_parameters.get((swath, polarisation))['noise_calibration_factor'])
+        k_n = float(self.calibration_parameters.get((swath, polarisation))["noise_calibration_factor"])
         return k_n
-    
+
     def get_aap_gain(self, swath, polarisation):
         """
         Return the azimuth antenna pattern values from AUX_CAL.
@@ -334,9 +322,9 @@ class AuxiliaryFiles:
             Azimuth antenna pattern values, as annotated (dB).
         """
 
-        aap_gain = np.array(self.calibration_parameters.get((swath, polarisation))['aap_gain'])
+        aap_gain = np.array(self.calibration_parameters.get((swath, polarisation))["aap_gain"])
         return aap_gain
-    
+
     def get_aap_gain_count(self, swath, polarisation):
         """
         Return the number of azimuth antenna pattern values from AUX_CAL.
@@ -354,9 +342,9 @@ class AuxiliaryFiles:
             Number of azimuth antenna pattern values.
         """
 
-        aap_gain_count = int(self.calibration_parameters.get((swath, polarisation))['aap_gain_count'])
+        aap_gain_count = int(self.calibration_parameters.get((swath, polarisation))["aap_gain_count"])
         return aap_gain_count
-    
+
     def get_azi_angle_incr(self, swath, polarisation):
         """
         Return the azimuth angle increment of the azimuth antenna pattern from AUX_CAL.
@@ -374,9 +362,9 @@ class AuxiliaryFiles:
             Azimuth angle increment, as annotated.
         """
 
-        azi_angle_incr = float(self.calibration_parameters.get((swath, polarisation))['azi_angle_incr'])
+        azi_angle_incr = float(self.calibration_parameters.get((swath, polarisation))["azi_angle_incr"])
         return azi_angle_incr
-    
+
     def get_dn_value(self, mode, product_type):
         """
         Return the digital number scaling value (betaNought * calibrationFactor) from the AUX_PP1 application LUT.
@@ -410,16 +398,22 @@ class AuxiliaryFiles:
             output_pixels = "8 bit Unsigned Integer"
 
         dn_value = next(
-                        (d["values"][0] for d in self.app_lut_values.get(f"{mode}_Default", []) if d["outputPixels"] == output_pixels),
-                        None
-                    )
+            (
+                d["values"][0]
+                for d in self.app_lut_values.get(f"{mode}_Default", [])
+                if d["outputPixels"] == output_pixels
+            ),
+            None,
+        )
 
         if dn_value is None:
-            raise ValueError(f"No {mode}_Default scaling LUT with output pixels '{output_pixels}' found in AUX_PP1 "
-                             f"for product type {product_type}")
+            raise ValueError(
+                f"No {mode}_Default scaling LUT with output pixels '{output_pixels}' found in AUX_PP1 "
+                f"for product type {product_type}"
+            )
 
         return float(dn_value)
-    
+
     def get_pg_reference(self, swath, polarisation):
         """
         Return the magnitude of the PG reference from AUX_INS.
@@ -437,11 +431,15 @@ class AuxiliaryFiles:
             Euclidean norm of the two ``pgReference`` components.
         """
 
-        val = np.array([float(self.pg_references.get((swath, polarisation))[0].text), 
-                        float(self.pg_references.get((swath, polarisation))[1].text)])
+        val = np.array(
+            [
+                float(self.pg_references.get((swath, polarisation))[0].text),
+                float(self.pg_references.get((swath, polarisation))[1].text),
+            ]
+        )
 
         return np.linalg.norm(val)
-    
+
     def get_expected_noise_value(self, swath, polarisation):
         """
         Return the expected noise power from AUX_INS, used as reference for noise pulse outlier rejection.

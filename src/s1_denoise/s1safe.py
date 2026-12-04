@@ -6,31 +6,26 @@ Module providing classes and utilities for reading and handling Sentinel-1 SAFE 
 
 Defines S1Safe, S1Channel, and S1Roi as the primary abstractions for accessing
 product metadata, annotation, noise, calibration, RFI, and measurement files across
-TopSAR acquisition modes (IW, EW). Also provides functions for noise map
+the IW, EW, stripmap and wave acquisition modes. Also provides functions for noise map
 computation, calibration vector interpolation, and SAFE filename parsing.
 """
 
-from pathlib import Path
-from datetime import datetime
-import os
 import xml.etree.ElementTree as ET
-from PIL import Image
+from datetime import datetime
+from pathlib import Path
+
 import numpy as np
 import rasterio
+from perseo_core.timing import PreciseDateTime
+from PIL import Image
 from rasterio.windows import Window
 
-from perseo_core.timing import PreciseDateTime
+_subswaths = {"EW": ("EW1", "EW2", "EW3", "EW4", "EW5"), "IW": ("IW1", "IW2", "IW3"), "WV": ("WV1", "WV2")}
 
-_subswaths = {'EW': ('EW1', 'EW2', 'EW3', 'EW4', 'EW5'),
-              'IW': ('IW1', 'IW2', 'IW3'),
-              'WV': ('WV1', 'WV2')}
+_pols = {"DV": ("VV", "VH"), "DH": ("HH", "HV"), "SH": ("HH",), "SV": ("VV",)}
 
-_pols = {'DV': ('VV', 'VH'),
-         'DH': ('HH', 'HV'),
-         'SH': ('HH',),
-         'SV': ('VV',)}
+calibration_types = ("dn", "betaNought", "gamma", "sigmaNought")
 
-calibration_types = ('dn', 'betaNought', 'gamma', 'sigmaNought')
 
 def ch_idx(pol, swath_id):
     """
@@ -49,6 +44,7 @@ def ch_idx(pol, swath_id):
         The ``(pol, swath_id)`` pair.
     """
     return pol, swath_id
+
 
 def read_calibration_vectors(calibration_et_root, calibration):
     """
@@ -73,14 +69,14 @@ def read_calibration_vectors(calibration_et_root, calibration):
         If ``calibration`` is not a supported calibration type.
     """
     if calibration not in calibration_types:
-        raise ValueError('Calibration type must be one of the following:' + ', '.join(calibration_types))
+        raise ValueError("Calibration type must be one of the following:" + ", ".join(calibration_types))
     cal_vector_list = list()
-    for cal_vector in calibration_et_root.findall('calibrationVectorList/calibrationVector'):
+    for cal_vector in calibration_et_root.findall("calibrationVectorList/calibrationVector"):
         cal_vector_dict = dict()
-        cal_vector_dict['azimuthTime'] = PreciseDateTime.fromisoformat(cal_vector.find('azimuthTime').text)
-        cal_vector_dict['line'] = int(cal_vector.find('line').text)
-        cal_vector_dict['pixel'] = np.fromstring(cal_vector.find('pixel').text, sep=' ', dtype=int)
-        cal_vector_dict[calibration] = np.fromstring(cal_vector.find(calibration).text, sep=' ', dtype=float)
+        cal_vector_dict["azimuthTime"] = PreciseDateTime.fromisoformat(cal_vector.find("azimuthTime").text)
+        cal_vector_dict["line"] = int(cal_vector.find("line").text)
+        cal_vector_dict["pixel"] = np.fromstring(cal_vector.find("pixel").text, sep=" ", dtype=int)
+        cal_vector_dict[calibration] = np.fromstring(cal_vector.find(calibration).text, sep=" ", dtype=float)
         cal_vector_list.append(cal_vector_dict)
     return cal_vector_list
 
@@ -121,28 +117,36 @@ def calibrate(annotation_et_root, calibration_et_root, data, roi, calibration=No
         return data
     # Build the azimuth time axis
     cal_vectors = read_calibration_vectors(calibration_et_root, calibration)
-    start_line_time = PreciseDateTime.fromisoformat(annotation_et_root.find('imageAnnotation/imageInformation/productFirstLineUtcTime').text)
-    line_time_step = float(annotation_et_root.find('imageAnnotation/imageInformation/azimuthTimeInterval').text)
-    azi_time_axis = np.array([start_line_time + ii * line_time_step for ii in range(roi.azi_start_idx, roi.azi_start_idx + roi.num_azi_lines)])
+    start_line_time = PreciseDateTime.fromisoformat(
+        annotation_et_root.find("imageAnnotation/imageInformation/productFirstLineUtcTime").text
+    )
+    line_time_step = float(annotation_et_root.find("imageAnnotation/imageInformation/azimuthTimeInterval").text)
+    azi_time_axis = np.array(
+        [
+            start_line_time + ii * line_time_step
+            for ii in range(roi.azi_start_idx, roi.azi_start_idx + roi.num_azi_lines)
+        ]
+    )
 
     # Resample all the calibration vectors on the same range axis
-    rng_pixel_axis = np.arange(roi.range_start_idx, roi.range_start_idx+roi.num_range_samples)
+    rng_pixel_axis = np.arange(roi.range_start_idx, roi.range_start_idx + roi.num_range_samples)
     for cal_vec in cal_vectors:
-        cal_vec[calibration] = np.interp(rng_pixel_axis, cal_vec['pixel'], cal_vec[calibration])
+        cal_vec[calibration] = np.interp(rng_pixel_axis, cal_vec["pixel"], cal_vec[calibration])
 
     # For each azimuth time, linearly interpolate the vectors before and after it.
     cal_mat = np.zeros((roi.num_azi_lines, roi.num_range_samples))
     for azi_idx, azi_time in enumerate(azi_time_axis):
         # Search an azimuth time lower than the current line being processed
         cal_vec_idx = 1
-        while (cal_vec_idx < len(cal_vectors) - 1) and (cal_vectors[cal_vec_idx]['azimuthTime'] <= azi_time):
+        while (cal_vec_idx < len(cal_vectors) - 1) and (cal_vectors[cal_vec_idx]["azimuthTime"] <= azi_time):
             cal_vec_idx += 1
         # Linear interpolation of the calibration vector
-        cal_mat[azi_idx, :] = (cal_vectors[cal_vec_idx - 1][calibration] +
-                              (cal_vectors[cal_vec_idx][calibration] - cal_vectors[cal_vec_idx - 1][calibration]) /
-                              (cal_vectors[cal_vec_idx]['azimuthTime'] - cal_vectors[cal_vec_idx - 1]['azimuthTime']) *
-                              (azi_time - cal_vectors[cal_vec_idx - 1]['azimuthTime']))
-    return np.abs(data)**2 / cal_mat**2
+        cal_mat[azi_idx, :] = cal_vectors[cal_vec_idx - 1][calibration] + (
+            cal_vectors[cal_vec_idx][calibration] - cal_vectors[cal_vec_idx - 1][calibration]
+        ) / (cal_vectors[cal_vec_idx]["azimuthTime"] - cal_vectors[cal_vec_idx - 1]["azimuthTime"]) * (
+            azi_time - cal_vectors[cal_vec_idx - 1]["azimuthTime"]
+        )
+    return np.abs(data) ** 2 / cal_mat**2
 
 
 def find_azi_block_from_line(azi_noise_vec_list, line_idx):
@@ -162,7 +166,7 @@ def find_azi_block_from_line(azi_noise_vec_list, line_idx):
         Index of the first vector with ``firstAzimuthLine <= line_idx <= lastAzimuthLine``, or ``None`` if none.
     """
     for vec_idx, azi_noise_vec in enumerate(azi_noise_vec_list):
-        if (azi_noise_vec['firstAzimuthLine'] <= line_idx) and (azi_noise_vec['lastAzimuthLine'] >= line_idx):
+        if (azi_noise_vec["firstAzimuthLine"] <= line_idx) and (azi_noise_vec["lastAzimuthLine"] >= line_idx):
             return vec_idx
     return None
 
@@ -183,13 +187,14 @@ def read_range_noise_vectors(noise_et_root):
         ``pixel`` (numpy.ndarray of int) and ``noiseRangeLut`` (numpy.ndarray of float, linear power).
     """
     noise_rng_vec_list = list()
-    for noise_rng_vec in noise_et_root.findall('noiseRangeVectorList/noiseRangeVector'):
+    for noise_rng_vec in noise_et_root.findall("noiseRangeVectorList/noiseRangeVector"):
         noise_rng_vec_dict = dict()
-        noise_rng_vec_dict['azimuthTime'] = PreciseDateTime.fromisoformat(noise_rng_vec.find('azimuthTime').text)
-        noise_rng_vec_dict['line'] = int(noise_rng_vec.find('line').text)
-        noise_rng_vec_dict['pixel'] = np.fromstring(noise_rng_vec.find('pixel').text, sep=' ', dtype=int)
-        noise_rng_vec_dict['noiseRangeLut'] = np.fromstring(noise_rng_vec.find('noiseRangeLut').text, sep=' ',
-                                                            dtype=float)
+        noise_rng_vec_dict["azimuthTime"] = PreciseDateTime.fromisoformat(noise_rng_vec.find("azimuthTime").text)
+        noise_rng_vec_dict["line"] = int(noise_rng_vec.find("line").text)
+        noise_rng_vec_dict["pixel"] = np.fromstring(noise_rng_vec.find("pixel").text, sep=" ", dtype=int)
+        noise_rng_vec_dict["noiseRangeLut"] = np.fromstring(
+            noise_rng_vec.find("noiseRangeLut").text, sep=" ", dtype=float
+        )
         noise_rng_vec_list.append(noise_rng_vec_dict)
     return noise_rng_vec_list
 
@@ -212,17 +217,18 @@ def read_azimuth_noise_vectors(noise_et_root):
         has no azimuth noise vectors.
     """
     noise_azi_vec_dict = dict()
-    for noise_azi_vec in noise_et_root.findall('noiseAzimuthVectorList/noiseAzimuthVector'):
+    for noise_azi_vec in noise_et_root.findall("noiseAzimuthVectorList/noiseAzimuthVector"):
         noise_azi_vec_curr_swath = dict()
-        curr_swath = noise_azi_vec.find('swath').text
-        noise_azi_vec_curr_swath['swath'] = curr_swath
-        noise_azi_vec_curr_swath['firstAzimuthLine'] = int(noise_azi_vec.find('firstAzimuthLine').text)
-        noise_azi_vec_curr_swath['firstRangeSample'] = int(noise_azi_vec.find('firstRangeSample').text)
-        noise_azi_vec_curr_swath['lastAzimuthLine'] = int(noise_azi_vec.find('lastAzimuthLine').text)
-        noise_azi_vec_curr_swath['lastRangeSample'] = int(noise_azi_vec.find('lastRangeSample').text)
-        noise_azi_vec_curr_swath['line'] = np.fromstring(noise_azi_vec.find('line').text, sep=' ', dtype=int)
-        noise_azi_vec_curr_swath['noiseAzimuthLut'] = np.fromstring(noise_azi_vec.find('noiseAzimuthLut').text,
-                                                                    sep=' ', dtype=float)
+        curr_swath = noise_azi_vec.find("swath").text
+        noise_azi_vec_curr_swath["swath"] = curr_swath
+        noise_azi_vec_curr_swath["firstAzimuthLine"] = int(noise_azi_vec.find("firstAzimuthLine").text)
+        noise_azi_vec_curr_swath["firstRangeSample"] = int(noise_azi_vec.find("firstRangeSample").text)
+        noise_azi_vec_curr_swath["lastAzimuthLine"] = int(noise_azi_vec.find("lastAzimuthLine").text)
+        noise_azi_vec_curr_swath["lastRangeSample"] = int(noise_azi_vec.find("lastRangeSample").text)
+        noise_azi_vec_curr_swath["line"] = np.fromstring(noise_azi_vec.find("line").text, sep=" ", dtype=int)
+        noise_azi_vec_curr_swath["noiseAzimuthLut"] = np.fromstring(
+            noise_azi_vec.find("noiseAzimuthLut").text, sep=" ", dtype=float
+        )
         if curr_swath not in noise_azi_vec_dict:
             noise_azi_vec_dict[curr_swath] = [noise_azi_vec_curr_swath]
         else:
@@ -275,15 +281,17 @@ def compute_noise_map(noise_et_root, data_size, roi):
     # Handle missing azimuth noise
     if not azimuth_noise:
         swath = noise_et_root.find("adsHeader/swath").text
-        azimuth_noise[swath] = [{
-            "swath": swath,
-            "firstAzimuthLine": 0,
-            "lastAzimuthLine": n_az - 1,
-            "firstRangeSample": 0,
-            "lastRangeSample": n_rg - 1,
-            "line": np.array([0, n_az - 1]),
-            "noiseAzimuthLut": np.array([1.0, 1.0]),
-        }]
+        azimuth_noise[swath] = [
+            {
+                "swath": swath,
+                "firstAzimuthLine": 0,
+                "lastAzimuthLine": n_az - 1,
+                "firstRangeSample": 0,
+                "lastRangeSample": n_rg - 1,
+                "line": np.array([0, n_az - 1]),
+                "noiseAzimuthLut": np.array([1.0, 1.0]),
+            }
+        ]
 
     # Precompute swath limits
     min_line = {k: min(v["firstAzimuthLine"] for v in lst) for k, lst in azimuth_noise.items()}
@@ -311,11 +319,16 @@ def compute_noise_map(noise_et_root, data_size, roi):
             # Interpolate azimuth LUT over valid lines
             line_arr = azi_vec["line"]
             azi_lut = azi_vec["noiseAzimuthLut"]
-            azi_interp = np.interp(valid_lines, line_arr, azi_lut) if len(line_arr) > 1 else np.full(valid_lines.shape, azi_lut[0])
+            azi_interp = (
+                np.interp(valid_lines, line_arr, azi_lut)
+                if len(line_arr) > 1
+                else np.full(valid_lines.shape, azi_lut[0])
+            )
 
             # Valid range samples
-            valid_rg = np.arange(max(azi_vec["firstRangeSample"], start_sample),
-                                 min(azi_vec["lastRangeSample"], end_sample) + 1)
+            valid_rg = np.arange(
+                max(azi_vec["firstRangeSample"], start_sample), min(azi_vec["lastRangeSample"], end_sample) + 1
+            )
             if valid_rg.size == 0:
                 continue
 
@@ -352,26 +365,47 @@ def compute_noise_map(noise_et_root, data_size, roi):
 
 def subswaths_from_mode(mode_name):
     """
-    Return the swath identifiers of an acquisition mode.
+    Return the swath identifiers of a TOPSAR or wave acquisition mode.
 
     Parameters
     ----------
     mode_name : str
-        Acquisition mode (``IW``, ``EW``, ``WV`` or a stripmap mode ``S1``..``S6``).
+        Acquisition mode (``IW``, ``EW`` or ``WV``).
 
     Returns
     -------
     tuple of str
-        Swath identifiers (e.g. ``('IW1', 'IW2', 'IW3')``); for stripmap modes, the mode itself.
+        Swath identifiers (e.g. ``('IW1', 'IW2', 'IW3')``).
 
     Raises
     ------
     KeyError
         If the mode is not supported.
     """
-    if is_stripmap_mode(mode_name):
-        return (mode_name,)
     return _subswaths[mode_name]
+
+
+def swaths_from_safe_name(safe_name):
+    """
+    Return the swath identifiers of the channels of a SAFE product.
+
+    Parameters
+    ----------
+    safe_name : str
+        SAFE product name.
+
+    Returns
+    -------
+    tuple of str
+        Swath identifiers: the beam (``S1``..``S6``) for stripmap products, the mode (``IW``, ``EW``) for TOPSAR GRD
+        products, the subswaths of the mode otherwise (e.g. ``('IW1', 'IW2', 'IW3')``).
+    """
+    mode = mode_from_safe_name(safe_name)
+    if is_stripmap_mode(mode):
+        return (safe_name[4:6],)
+    if is_grd(safe_name):
+        return (mode,)
+    return subswaths_from_mode(mode)
 
 
 def mode_from_safe_name(safe_name):
@@ -386,9 +420,24 @@ def mode_from_safe_name(safe_name):
     Returns
     -------
     str
-        Two-character acquisition mode (e.g. ``IW``).
+        Acquisition mode: ``IW``, ``EW``, ``WV``, or ``SM`` for the stripmap beams ``S1``..``S6``.
+
+    Raises
+    ------
+    ValueError
+        If the mode field of the name is not a supported acquisition mode.
     """
-    return safe_name[4:6]
+
+    if safe_name[4:6] == "IW":
+        return "IW"
+    elif safe_name[4:6] == "EW":
+        return "EW"
+    elif safe_name[4:6] in ["S1", "S2", "S3", "S4", "S5", "S6"]:
+        return "SM"
+    elif safe_name[4:6] == "WV":
+        return "WV"
+    else:
+        raise ValueError(f"Unsupported acquisition mode in SAFE name: {safe_name[4:6]}")
 
 
 def product_type_from_safe_name(safe_name):
@@ -406,7 +455,7 @@ def product_type_from_safe_name(safe_name):
         Product type with underscores removed (e.g. ``SLC``, ``GRDH``).
     """
     tmp = safe_name[6:11]
-    tmp = tmp.replace('_', '')
+    tmp = tmp.replace("_", "")
     return tmp
 
 
@@ -480,7 +529,7 @@ def is_topsar_mode(mode_name):
     bool
         ``True`` for ``IW`` and ``EW``, ``False`` otherwise.
     """
-    if mode_name == 'EW' or mode_name == 'IW':
+    if mode_name == "EW" or mode_name == "IW":
         return True
     return False
 
@@ -515,11 +564,9 @@ def is_stripmap_mode(mode_name):
     Returns
     -------
     bool
-        ``True`` if the mode starts with ``S`` (``S1``..``S6``).
+        ``True`` for ``SM``, ``False`` otherwise.
     """
-    if mode_name[:1] == 'S':
-        return True
-    return False
+    return mode_name == "SM"
 
 
 def is_stripmap(safe_name):
@@ -554,7 +601,7 @@ def is_wave(safe_name):
     bool
         ``True`` if the mode is ``WV``, ``False`` otherwise.
     """
-    return mode_from_safe_name(safe_name) == 'WV'
+    return mode_from_safe_name(safe_name) == "WV"
 
 
 def is_grd(safe_name):
@@ -572,7 +619,7 @@ def is_grd(safe_name):
         ``True`` if the product type is ``GR`` followed by two characters (e.g. ``GRDH``, ``GRDM``).
     """
     prod = product_type_from_safe_name(safe_name)
-    if prod[:-2] == 'GR':
+    if prod[:-2] == "GR":
         return True
     return False
 
@@ -603,10 +650,10 @@ def measurement_file_from_safe_path(safe_path, pol, swath, img_num=None):
         If no matching file is found (e.g. for annotation-only products).
     """
     safe_path = Path(safe_path)
-    if (swath in ['WV1', 'WV2']) and (img_num is not None):
-        return next(safe_path.glob('measurement/s1*-{}-*-{}-*-{}.tiff'.format(swath.lower(), pol.lower(), img_num)))
+    if (swath in ["WV1", "WV2"]) and (img_num is not None):
+        return next(safe_path.glob(f"measurement/s1*-{swath.lower()}-*-{pol.lower()}-*-{img_num}.tiff"))
     else:
-        return next(safe_path.glob('measurement/s1*-{}-*-{}-*.tiff'.format(swath.lower(), pol.lower())))
+        return next(safe_path.glob(f"measurement/s1*-{swath.lower()}-*-{pol.lower()}-*.tiff"))
 
 
 def calibration_file_from_safe_path(safe_path, pol, swath, img_num=None):
@@ -640,13 +687,21 @@ def calibration_file_from_safe_path(safe_path, pol, swath, img_num=None):
     safe_path = Path(safe_path)
     safe_name = safe_path.name
     prod = product_type_from_safe_name(safe_name)
-    if prod == 'SL1':
-        prod = 'SLC'
-    
-    if (swath in ['WV1', 'WV2']) and (img_num is not None):
-        return next(safe_path.glob('annotation/calibration/calibration*-{}-{}-{}-*-{}.xml'.format(swath.lower(), prod[:3].lower(), pol.lower(), img_num)))
+    if prod == "SL1":
+        prod = "SLC"
+
+    if (swath in ["WV1", "WV2"]) and (img_num is not None):
+        return next(
+            safe_path.glob(
+                f"annotation/calibration/calibration*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*-{img_num}.xml"
+            )
+        )
     else:
-        return next(safe_path.glob('annotation/calibration/calibration*-{}-{}-{}-*.xml'.format(swath.lower(), prod[:3].lower(), pol.lower())))
+        return next(
+            safe_path.glob(
+                f"annotation/calibration/calibration*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*.xml"
+            )
+        )
 
 
 def noise_file_from_safe_path(safe_path, pol, swath, img_num=None):
@@ -680,13 +735,19 @@ def noise_file_from_safe_path(safe_path, pol, swath, img_num=None):
     safe_path = Path(safe_path)
     safe_name = safe_path.name
     prod = product_type_from_safe_name(safe_name)
-    if prod == 'SL1':
-        prod = 'SLC'
+    if prod == "SL1":
+        prod = "SLC"
 
-    if (swath in ['WV1', 'WV2']) and (img_num is not None):
-        return next(safe_path.glob('annotation/calibration/noise*-{}-{}-{}-*-{}.xml'.format(swath.lower(), prod[:3].lower(), pol.lower(), img_num)))
+    if (swath in ["WV1", "WV2"]) and (img_num is not None):
+        return next(
+            safe_path.glob(
+                f"annotation/calibration/noise*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*-{img_num}.xml"
+            )
+        )
     else:
-        return next(safe_path.glob('annotation/calibration/noise*-{}-{}-{}-*.xml'.format(swath.lower(), prod[:3].lower(), pol.lower())))
+        return next(
+            safe_path.glob(f"annotation/calibration/noise*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*.xml")
+        )
 
 
 def rfi_file_from_safe_path(safe_path, pol, swath, img_num=None):
@@ -720,13 +781,15 @@ def rfi_file_from_safe_path(safe_path, pol, swath, img_num=None):
     safe_path = Path(safe_path)
     safe_name = safe_path.name
     prod = product_type_from_safe_name(safe_name)
-    if prod == 'SL1':
-        prod = 'SLC'
-    
-    if (swath in ['WV1', 'WV2']) and (img_num is not None):
-        return next(safe_path.glob('annotation/rfi/rfi*-{}-{}-{}-*-{}.xml'.format(swath.lower(), prod[:3].lower(), pol.lower(), img_num)))
+    if prod == "SL1":
+        prod = "SLC"
+
+    if (swath in ["WV1", "WV2"]) and (img_num is not None):
+        return next(
+            safe_path.glob(f"annotation/rfi/rfi*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*-{img_num}.xml")
+        )
     else:
-        return next(safe_path.glob('annotation/rfi/rfi*-{}-{}-{}-*.xml'.format(swath.lower(), prod[:3].lower(), pol.lower())))
+        return next(safe_path.glob(f"annotation/rfi/rfi*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*.xml"))
 
 
 def annotation_file_from_safe_path(safe_path, pol, swath, img_num=None):
@@ -760,13 +823,13 @@ def annotation_file_from_safe_path(safe_path, pol, swath, img_num=None):
     safe_path = Path(safe_path)
     safe_name = safe_path.name
     prod = product_type_from_safe_name(safe_name)
-    if prod == 'SL1':
-        prod = 'SLC'
-    
-    if (swath in ['WV1', 'WV2']) and (img_num is not None):
-        return next(safe_path.glob('annotation/*-{}-{}-{}*{}.xml'.format(swath.lower(), prod[:3].lower(), pol.lower(), img_num)))
+    if prod == "SL1":
+        prod = "SLC"
+
+    if (swath in ["WV1", "WV2"]) and (img_num is not None):
+        return next(safe_path.glob(f"annotation/*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}*{img_num}.xml"))
     else:
-        return next(safe_path.glob('annotation/*-{}-{}-{}-*.xml'.format(swath.lower(), prod[:3].lower(), pol.lower())))
+        return next(safe_path.glob(f"annotation/*-{swath.lower()}-{prod[:3].lower()}-{pol.lower()}-*.xml"))
 
 
 def string_to_datetime(safe_datetime):
@@ -783,12 +846,14 @@ def string_to_datetime(safe_datetime):
     datetime.datetime
         The corresponding naive datetime.
     """
-    dt = datetime(year=int(safe_datetime[:4]),
-                  month=int(safe_datetime[4:6]),
-                  day=int(safe_datetime[6:8]),
-                  hour=int(safe_datetime[9:11]),
-                  minute=int(safe_datetime[11:13]),
-                  second=int(safe_datetime[13:15]))
+    dt = datetime(
+        year=int(safe_datetime[:4]),
+        month=int(safe_datetime[4:6]),
+        day=int(safe_datetime[6:8]),
+        hour=int(safe_datetime[9:11]),
+        minute=int(safe_datetime[11:13]),
+        second=int(safe_datetime[13:15]),
+    )
     return dt
 
 
@@ -807,7 +872,7 @@ def datetime_to_string(dt):
         Datetime string in the format ``YYYYMMDDTHHMMSS`` (e.g. ``'20210105T090701'``), inverse of
         `string_to_datetime`. Sub-second precision is discarded.
     """
-    safe_datetime_str = dt.strftime('%Y%m%dT%H%M%S')
+    safe_datetime_str = dt.strftime("%Y%m%dT%H%M%S")
     return safe_datetime_str
 
 
@@ -908,9 +973,11 @@ class S1Safe:
     manifest : xml.etree.ElementTree.ElementTree
         Parsed ``manifest.safe``.
     mode : str
-        Acquisition mode (e.g. ``IW``, ``EW``).
+        Acquisition mode (``IW``, ``EW``, ``SM`` or ``WV``).
     product_type : str
         Product type (e.g. ``SLC``, ``GRDH``).
+    product_id : str
+        Product identifier used to select the AUX_PP1 parameters (e.g. ``IW_SLC__1``, ``SM_GRDH_1``).
 
     Raises
     ------
@@ -919,22 +986,26 @@ class S1Safe:
     StopIteration
         If an annotation, noise, calibration or RFI file of a channel is missing.
     """
+
     def __init__(self, safe_path):
         self.path = Path(safe_path)
         if not self.path.exists():
-            raise ValueError('Path does not exist: {}'.format(safe_path))
+            raise ValueError(f"Path does not exist: {safe_path}")
         self.name = self.path.name
-        self.manifest = ET.parse(self.path / 'manifest.safe')
+        self.manifest = ET.parse(self.path / "manifest.safe")
         self.mode = mode_from_safe_name(self.name)
         self.product_type = product_type_from_safe_name(self.name)
+        self.product_id = self.mode + self.name[6:13]
         self._channels = self._build_channels_dict()
 
     def _build_channels_dict(self):
         """
         Build the channels of the product.
 
-        GRD products have a single swath named after the mode. Wave mode channels are discovered from the measurement
-        files. A missing measurement file (annotation-only product) results in a channel without measurement.
+        Stripmap products have a single swath named after the beam (``S1``..``S6``), TOPSAR GRD products a single swath
+        named after the mode (see `swaths_from_safe_name`). Wave mode channels, one per imagette, are discovered from
+        the annotation files. A missing measurement file (annotation-only product) results in a channel without
+        measurement.
 
         Returns
         -------
@@ -943,17 +1014,13 @@ class S1Safe:
         """
         channels = dict()
         pol_list = polarizations_from_safe_name(self.name)
-        if self.is_grd():
-            swath_id_list = [self.mode]
-        else:
-            swath_id_list = subswaths_from_mode(self.mode)
+        swath_id_list = swaths_from_safe_name(self.name)
 
-        
-        if self.mode == 'WV':
-            for filename in os.listdir(os.path.join(self.path, 'measurement')):
-                swath_id = filename.split('-')[1].upper()
-                pol = filename.split('-')[3].upper()
-                img_num = (filename.split('.')[0]).split('-')[8]
+        if self.mode == "WV":
+            for filename in sorted(p.name for p in self.path.glob("annotation/s1*.xml")):
+                swath_id = filename.split("-")[1].upper()
+                pol = filename.split("-")[3].upper()
+                img_num = (filename.split(".")[0]).split("-")[8]
 
                 annot_file = annotation_file_from_safe_path(self.path, pol, swath_id, img_num)
                 noise_file = noise_file_from_safe_path(self.path, pol, swath_id, img_num)
@@ -963,10 +1030,12 @@ class S1Safe:
                 try:
                     meas_file = measurement_file_from_safe_path(self.path, pol, swath_id, img_num)
                 except StopIteration:
-                    #In case of L1 Annotation product
+                    # In case of L1 Annotation product
                     meas_file = None
-                channels[(pol, swath_id, img_num)] = S1Channel(pol, swath_id, annot_file, noise_file, cal_file, rfi_file, meas_file)
-    
+                channels[(pol, swath_id, img_num)] = S1Channel(
+                    pol, swath_id, annot_file, noise_file, cal_file, rfi_file, meas_file
+                )
+
         else:
             for pol in pol_list:
                 for swath_id in swath_id_list:
@@ -977,10 +1046,12 @@ class S1Safe:
                     try:
                         meas_file = measurement_file_from_safe_path(self.path, pol, swath_id)
                     except StopIteration:
-                        #In case of L1 Annotation product
+                        # In case of L1 Annotation product
                         meas_file = None
-                    channels[ch_idx(pol, swath_id)] = S1Channel(pol, swath_id, annot_file, noise_file, cal_file, rfi_file, meas_file)
-        
+                    channels[ch_idx(pol, swath_id)] = S1Channel(
+                        pol, swath_id, annot_file, noise_file, cal_file, rfi_file, meas_file
+                    )
+
         return channels
 
     def is_grd(self):
@@ -1050,8 +1121,8 @@ class S1Safe:
         KeyError
             If the channel does not exist in the product.
         """
-        
-        if self.mode == 'WV' and (img_num is not None):
+
+        if self.mode == "WV" and (img_num is not None):
             return self._channels[(pol, swath_id, img_num)]
         else:
             return self._channels[ch_idx(pol, swath_id)]
@@ -1089,11 +1160,12 @@ class S1Safe:
         numpy.ndarray or None
             Content of ``preview/quick-look.png``, or ``None`` if the file does not exist.
         """
-        ql_path = self.path / 'preview/quick-look.png'
+        ql_path = self.path / "preview/quick-look.png"
         if not ql_path.exists():
             return None
         ql_image = Image.open(ql_path)
         return np.asarray(ql_image)
+
 
 class S1Channel:
     """
@@ -1138,6 +1210,7 @@ class S1Channel:
     ValueError
         If `meas_file` is given but does not exist.
     """
+
     def __init__(self, pol, swath_id, annnot_file, noise_file, calibration_file, rfi_file, meas_file=None):
         self.swath_id = swath_id
         self.pol = pol
@@ -1148,7 +1221,7 @@ class S1Channel:
         if meas_file is not None:
             meas_file = Path(meas_file)
             if not meas_file.exists():
-                raise ValueError('File does not exist: {}'.format(meas_file))
+                raise ValueError(f"File does not exist: {meas_file}")
             self.measurement = meas_file
         else:
             self.measurement = None
@@ -1164,14 +1237,14 @@ class S1Channel:
         num_rng : int
             Number of range samples.
         """
-        num_rng = int(self.annotation.find('imageAnnotation/imageInformation/numberOfSamples').text)
-        num_azi = int(self.annotation.find('imageAnnotation/imageInformation/numberOfLines').text)
+        num_rng = int(self.annotation.find("imageAnnotation/imageInformation/numberOfSamples").text)
+        num_azi = int(self.annotation.find("imageAnnotation/imageInformation/numberOfLines").text)
         return num_azi, num_rng
 
     @property
     def num_bursts(self):
         """Number of bursts listed in ``swathTiming/burstList`` of the product annotation."""
-        return len(self.annotation.find('swathTiming/burstList'))
+        return len(self.annotation.find("swathTiming/burstList"))
 
     def roi_from_burst(self, burst_idx):
         """
@@ -1195,13 +1268,15 @@ class S1Channel:
         """
         num_bursts = self.num_bursts
         if burst_idx >= num_bursts:
-            raise ValueError('Invalid burst index: {}. Number of bursts is {}'.format(burst_idx, num_bursts))
-        lines_per_burst = int(self.annotation.find('swathTiming/linesPerBurst').text)
-        samples_per_burst = int(self.annotation.find('swathTiming/samplesPerBurst').text)
-        return S1Roi(range_start_idx=0,
-                     azi_start_idx=burst_idx * lines_per_burst,
-                     num_range_samples=samples_per_burst,
-                     num_azi_lines=lines_per_burst)
+            raise ValueError(f"Invalid burst index: {burst_idx}. Number of bursts is {num_bursts}")
+        lines_per_burst = int(self.annotation.find("swathTiming/linesPerBurst").text)
+        samples_per_burst = int(self.annotation.find("swathTiming/samplesPerBurst").text)
+        return S1Roi(
+            range_start_idx=0,
+            azi_start_idx=burst_idx * lines_per_burst,
+            num_range_samples=samples_per_burst,
+            num_azi_lines=lines_per_burst,
+        )
 
     def read_swath_bounds(self):
         """
@@ -1214,15 +1289,15 @@ class S1Channel:
             ``lastAzimuthLine``, ``firstRangeSample`` and ``lastRangeSample`` (int).
         """
         swath_merge_dict = dict()
-        for swathMerge in self.annotation.findall('swathMerging/swathMergeList/swathMerge'):
-            swath_id = swathMerge.find('swath').text
+        for swathMerge in self.annotation.findall("swathMerging/swathMergeList/swathMerge"):
+            swath_id = swathMerge.find("swath").text
             swath_merge_dict[swath_id] = list()
-            for swathBound in swathMerge.findall('swathBoundsList/swathBounds'):
+            for swathBound in swathMerge.findall("swathBoundsList/swathBounds"):
                 swath_bounds_dict = dict()
-                swath_bounds_dict['firstAzimuthLine'] = int(swathBound.findall('firstAzimuthLine')[0].text)
-                swath_bounds_dict['lastAzimuthLine'] = int(swathBound.findall('lastAzimuthLine')[0].text)
-                swath_bounds_dict['firstRangeSample'] = int(swathBound.findall('firstRangeSample')[0].text)
-                swath_bounds_dict['lastRangeSample'] = int(swathBound.findall('lastRangeSample')[0].text)
+                swath_bounds_dict["firstAzimuthLine"] = int(swathBound.findall("firstAzimuthLine")[0].text)
+                swath_bounds_dict["lastAzimuthLine"] = int(swathBound.findall("lastAzimuthLine")[0].text)
+                swath_bounds_dict["firstRangeSample"] = int(swathBound.findall("firstRangeSample")[0].text)
+                swath_bounds_dict["lastRangeSample"] = int(swathBound.findall("lastRangeSample")[0].text)
                 swath_merge_dict[swath_id].append(swath_bounds_dict)
         return swath_merge_dict
 
@@ -1334,6 +1409,7 @@ class S1Channel:
         noise = compute_noise_map(self.noise, data_size, roi=roi.as_tuple())
         return self.calibrate(noise, roi, calibration)
 
+
 class S1Roi:
     """
     Rectangular region of interest in image coordinates.
@@ -1360,6 +1436,7 @@ class S1Roi:
     num_azi_lines : int
         Number of azimuth lines.
     """
+
     def __init__(self, range_start_idx, azi_start_idx, num_range_samples, num_azi_lines):
         self.range_start_idx = range_start_idx
         self.azi_start_idx = azi_start_idx
@@ -1368,10 +1445,10 @@ class S1Roi:
 
     def __repr__(self):
         """Return a string listing the ROI fields."""
-        return 'range_start_idx:{} azi_start_idx:{} num_range_samples:{} num_azi_lines:{}'.format(self.range_start_idx,
-                                                                                                  self.azi_start_idx,
-                                                                                                  self.num_range_samples,
-                                                                                                  self.num_azi_lines)
+        return (
+            f"range_start_idx:{self.range_start_idx} azi_start_idx:{self.azi_start_idx} "
+            f"num_range_samples:{self.num_range_samples} num_azi_lines:{self.num_azi_lines}"
+        )
 
     def as_tuple(self):
         """
@@ -1394,4 +1471,3 @@ class S1Roi:
             Window with column offset, row offset, width and height taken from ``as_tuple``.
         """
         return Window(*self.as_tuple())
-

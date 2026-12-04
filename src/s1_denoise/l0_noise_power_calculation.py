@@ -9,23 +9,27 @@ pulse (NOISE signal) packets where present (plain BAQ 5-bit, decoded by `s1_deno
 rank echo packets of the burst (FDBAQ, decoded with ``sentinel1decoder``).
 
 The per-burst samples are then filtered according to mission-specific rank echo sequences (IW/EW, S1A/B/C/D).
+Stripmap L0N products contain only the pre-amble and post-amble noise sequences, and wave mode L0N products only the
+noise sequences before and after each imagette: they are used as they are.
 """
 
-import sys
+import re
 from pathlib import Path
 
 import numpy as np
 import sentinel1decoder as s1decoder
+from perseo_core.timing import PreciseDateTime
 from sentinel1decoder import BaqMode, ECCNumber, RxChannelId, SignalType
 
-from perseo_core.timing import PreciseDateTime
-
 from s1_denoise.baq_decoder import decode_baq_packet, quads_to_complex
+from s1_denoise.exceptions import UnsupportedProductError
 from s1_denoise.logger import denoise_logger
 
-# Seconds between the GPS time epoch (1980-01-06T00:00:00) used by the "Coarse Time"/"Fine Time" packet fields and PreciseDateTime's own epoch (1985-01-01T00:00:00 UTC).
+# Seconds between the GPS time epoch (1980-01-06T00:00:00) used by the "Coarse Time"/"Fine Time" packet fields
+# and PreciseDateTime's own epoch (1985-01-01T00:00:00 UTC).
 _GPS_EPOCH_TO_PRECISEDATETIME_EPOCH_SEC = 157420800.0
-# GPS-UTC leap second offset. Constant since the last leap second insertion on 2016-12-31; would need bumping if IERS schedules a new one.
+# GPS-UTC leap second offset. Constant since the last leap second insertion on 2016-12-31; would need bumping if
+# IERS schedules a new one.
 _GPS_UTC_LEAP_SECONDS = 18
 
 
@@ -51,7 +55,7 @@ def _packet_time(coarse_time, fine_time) -> PreciseDateTime:
 
 def _subswath_name(ecc_number, swath_num):
     """
-    Map an (ECC number, swath number) pair to a subswath label, e.g. ``"IW1"`` or ``"EW3"``.
+    Map an (ECC number, swath number) pair to a subswath label, e.g. ``"IW1"``, ``"EW3"``, ``"WV2"`` or ``"S6"``.
 
     Parameters
     ----------
@@ -63,13 +67,21 @@ def _subswath_name(ecc_number, swath_num):
     Returns
     -------
     str or None
-        Subswath label, or None for modes other than IW and EW.
+        Subswath label (``IW1``..``IW3``, ``EW1``..``EW5``, ``WV1``/``WV2``, or stripmap beam ``S1``..``S6``
+        for stripmap ECC numbers), or None for other ECC numbers.
     """
 
     if ecc_number == ECCNumber.INTERFEROMETRIC_WIDE_SWATH:
         return f"IW{swath_num - 9}"
     if ecc_number == ECCNumber.EXTRA_WIDE_SWATH:
         return f"EW{swath_num - 19}"
+    if ecc_number == ECCNumber.WAVE_MODE:
+        return f"WV{swath_num - 29}"
+    # stripmap, with or without interleaved calibration (S5 has north and south variants): the beam is given by the
+    # ECC number (e.g. STRIPMAP_5_N_WO_INTERL_CAL -> S5), since the swath number does not match the beam number
+    stripmap = re.match(r"STRIPMAP_([1-6])(_|$)", ecc_number.name)
+    if stripmap:
+        return f"S{stripmap.group(1)}"
     return None
 
 
@@ -146,11 +158,15 @@ def _channel_lines(dat_path: Path):
             for chunk_id, const, chunk_meta in sorted(data["_chunks"], key=lambda x: x[0]):
                 if const["signal_type"] == SignalType.NOISE:
                     if const["baq_mode"] != BaqMode.BAQ_5_BIT_MODE:
-                        raise NotImplementedError(f"Unsupported BAQ mode for NOISE packets in {key}: {const['baq_mode']}")
+                        raise NotImplementedError(
+                            f"Unsupported BAQ mode for NOISE packets in {key}: {const['baq_mode']}"
+                        )
                     burst_meta = chunk_meta
                     burst_lines = []
                     for packet_num, num_quads in zip(
-                        burst_meta.index.get_level_values("Packet Number"), burst_meta["Number of Quads"].astype(int)
+                        burst_meta.index.get_level_values("Packet Number"),
+                        burst_meta["Number of Quads"].astype(int),
+                        strict=True,
                     ):
                         start, length = bounds[packet_num]
                         fh.seek(start)
@@ -164,7 +180,9 @@ def _channel_lines(dat_path: Path):
                     burst_lines = list(decoded[: len(burst_meta)])
 
                 data["lines"].extend(burst_lines)
-                data["times"].extend(_packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"]))
+                data["times"].extend(
+                    _packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"], strict=True)
+                )
                 data["burst_sizes"].append(len(burst_lines))
 
             del data["_chunks"]
@@ -199,6 +217,7 @@ def _global_bias_correct_power(lines):
     q_bias = np.mean(all_imag)
     return [np.mean(np.abs((line.real - i_bias) + 1j * (line.imag - q_bias)) ** 2) for line in lines]
 
+
 def filter_rank_echoes(noise: dict, mission_id: str):
     """
     Discard biased noise measurements according to mission-specific rank echo sequences.
@@ -220,15 +239,14 @@ def filter_rank_echoes(noise: dict, mission_id: str):
     -----
     For S1A/B, the spikes in the first burst of the data-take are removed for IW1 and EW1 (second value), the last EW1
     value is removed (possible nadir returns), and values biased by calibration pulses are discarded in an alternating
-    pattern for IW1, IW2 and IW3. For all missions, EW2 values (except the first) are replaced in place with the EW3 ones
-    of the same polarization. If EW3 is missing, the EW2 values are kept; if the two sequences have different lengths,
-    only the overlapping values are replaced, so that EW2 times and values stay aligned. A warning is issued in both
-    cases.
+    pattern for IW1, IW2 and IW3. For all missions, EW2 values (except the first) are replaced in place with the EW3
+    ones of the same polarization. If EW3 is missing, the EW2 values are kept; if the two sequences have different
+    lengths, only the overlapping values are replaced, so that EW2 times and values stay aligned. A warning is issued
+    in both cases.
     """
 
     filtered = {}
     for (subswath, pol), (az_time, burst_powers) in noise.items():
-
         # the rank echo belongs to the first burst of the data take:
         # remove noise spike occurring in S1A/B, IW1 and EW1
         if mission_id.upper() in ["S1A", "S1B"]:
@@ -267,7 +285,7 @@ def filter_rank_echoes(noise: dict, mission_id: str):
 
     # for EW2, substitute noise values with ones from EW3
     keys_to_replace = [k for k in filtered if k[0] == "EW2"]
-    for subswath, pol in keys_to_replace:
+    for _subswath, pol in keys_to_replace:
         if ("EW3", pol) not in filtered:
             denoise_logger.warning(f"EW3 noise not available for polarization {pol}: EW2 rank echoes are not replaced")
             continue
@@ -276,9 +294,11 @@ def filter_rank_echoes(noise: dict, mission_id: str):
         ew3_noise = filtered[("EW3", pol)][1]
         n_values = min(len(ew2_noise), len(ew3_noise))
         if len(ew2_noise) != len(ew3_noise):
-            denoise_logger.warning(f"EW2 and EW3 noise sequences have different lengths ({len(ew2_noise)} vs "
-                                   f"{len(ew3_noise)}) for polarization {pol}: only the first {n_values} EW2 values "
-                                   "are replaced")
+            denoise_logger.warning(
+                f"EW2 and EW3 noise sequences have different lengths ({len(ew2_noise)} vs "
+                f"{len(ew3_noise)}) for polarization {pol}: only the first {n_values} EW2 values "
+                "are replaced"
+            )
 
         # replace without changing the length of the EW2 sequence, to keep times and values aligned
         ew2_noise[1:n_values] = ew3_noise[1:n_values]
@@ -311,15 +331,12 @@ def calculate_noise_power(l0n_path: Path, mission_id: str, rank_echoes_present: 
 
     Raises
     ------
-    SystemExit
-        For S1C/S1D products with rank echoes, not supported yet (exit code 128).
+    UnsupportedProductError
+        For S1C/S1D products with rank echoes, not supported yet.
     """
 
     if mission_id.upper() in ["S1C", "S1D"] and rank_echoes_present:
-        denoise_logger.error(
-            "S1C/S1D rank-echo handling not implemented yet. Aborting..."
-        )
-        sys.exit(128)
+        raise UnsupportedProductError("S1C/S1D rank-echo handling not implemented yet")
 
     channels = {}
     for dat_path in sorted(Path(l0n_path).glob("*.dat")):

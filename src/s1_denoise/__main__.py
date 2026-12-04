@@ -4,9 +4,11 @@
 """Entry point module for the denoising command-line interface."""
 
 import sys
+
 import click
 
 from s1_denoise.cli import denoise_cli
+
 
 def main():
     """

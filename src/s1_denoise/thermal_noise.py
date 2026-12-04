@@ -9,36 +9,38 @@ Encapsulates the full noise modelling chain: noise power (from the L0N product o
 the annotation), elevation antenna pattern, range spreading loss, PG correction,
 processing gain, and noise normalization factor, the latter reconstructed from the
 azimuth antenna pattern on the azimuth FFT grid. Supports both SLC and GRD processing
-for TopSAR IW and EW modes.
+for the TopSAR (IW, EW) and stripmap modes, and SLC processing for the wave mode.
 """
 
-import numpy as np
 import math
-import sys
+
+import numpy as np
 from numpy.typing import NDArray
 from scipy.constants import speed_of_light
 
 from s1_denoise import R_REF
-from s1_denoise.utils import db_to_linear, remove_outliers
-from s1_denoise.logger import denoise_logger
 from s1_denoise.auxiliary_files import AuxiliaryFiles
-from s1_denoise.xml_reader import (
-    read_pg_correction_list,
-    read_noise_power_correction_from_annotation,
-    read_antenna_patterns,
-    closest_antenna_pattern_index,
-    extract_FR_info,
-    extract_AR_info,
-    build_orbit
-)
+from s1_denoise.exceptions import InvalidInputError
+from s1_denoise.logger import denoise_logger
 from s1_denoise.noise_norm_factor import (
-    find_fft_size, 
-    hamming, 
-    calculate_window_norm_factor, 
-    update_window_noise_norm,
+    calculate_window_norm_factor,
+    find_fft_size,
+    get_look_overlap_samples,
     get_start_indices,
-    get_look_overlap_samples
+    hamming,
+    update_window_noise_norm,
 )
+from s1_denoise.utils import db_to_linear, remove_outliers
+from s1_denoise.xml_reader import (
+    build_orbit,
+    closest_antenna_pattern_index,
+    extract_AR_info,
+    extract_FR_info,
+    read_antenna_patterns,
+    read_noise_power_correction_from_annotation,
+    read_pg_correction_list,
+)
+
 
 class ThermalNoise:
     """
@@ -78,7 +80,7 @@ class ThermalNoise:
     polarization : str
         Polarization of the channel.
     lines_per_burst : int
-        Number of lines per burst (1300 if annotated as 0).
+        Number of lines per burst (1300 if annotated as 0, e.g. for GRD, stripmap and wave mode products).
     samples_per_burst : int
         Number of samples per burst.
     look_bandwidth, processing_bandwidth : float
@@ -106,7 +108,8 @@ class ThermalNoise:
     outlier_detected : list
         Discarded noise pulses, as ``[index, azimuth_time, noise_power]``.
     range_over_sampling_factor : float
-        Ratio between the range sampling frequency after decimation and the range total bandwidth.
+        Ratio between the range sampling frequency after decimation and the range total bandwidth (1 for stripmap
+        and wave mode products, whose IPF noise vectors are not corrected for it).
     rel_burst : int or None
         Index of the current burst (SLC) or antenna pattern block (GRD).
     range_t : numpy.ndarray or None
@@ -121,7 +124,9 @@ class ThermalNoise:
         Noise normalization factor, set by `reconstruct_noise_norm_factor`.
     """
 
-    def __init__(self, metadata_dict, channel, aux_info: AuxiliaryFiles, product_id, noise_power_from_l0 = None, subswath = None):
+    def __init__(
+        self, metadata_dict, channel, aux_info: AuxiliaryFiles, product_id, noise_power_from_l0=None, subswath=None
+    ):
 
         self.metadata_dict = metadata_dict
         self.channel = channel
@@ -130,28 +135,30 @@ class ThermalNoise:
 
         if subswath is None:
             self.is_grd = False
-            self.swath_id = channel.swath_id    # SLC case
+            self.swath_id = channel.swath_id  # SLC case
         else:
             self.is_grd = True
-            self.swath_id = subswath            # GRD case
+            self.swath_id = subswath  # GRD case
         self.polarization = channel.pol
 
         # load and parse L1 annotation file
         # product info
         product = self.metadata_dict["product"]
-        self.mode = product['adsHeader']['mode']
-        self.product_type = product['adsHeader']['productType']
+        self.mode = product["adsHeader"]["mode"]
+        self.product_type = product["adsHeader"]["productType"]
         self.lines_per_burst = int(product["swathTiming"]["linesPerBurst"])
         if self.lines_per_burst == 0:
             self.lines_per_burst = 1300
         self.samples_per_burst = int(product["swathTiming"]["samplesPerBurst"])
-        self.sentinel_type = product['adsHeader']['missionId']
+        self.sentinel_type = product["adsHeader"]["missionId"]
 
         # image annotation
         image_annotation = product["imageAnnotation"]
         self.az_dim = int(image_annotation["imageInformation"]["numberOfLines"])
-        self.apply_azi_ant_pattern = str(image_annotation["processingInformation"]["antennaAzimuthPatternApplied"]).strip().lower() == "true"
-        self.input_azi_spacing = 1 / float(image_annotation["imageInformation"]["azimuthFrequency"])       
+        self.apply_azi_ant_pattern = (
+            str(image_annotation["processingInformation"]["antennaAzimuthPatternApplied"]).strip().lower() == "true"
+        )
+        self.input_azi_spacing = 1 / float(image_annotation["imageInformation"]["azimuthFrequency"])
 
         # azimuth processing info
         params = image_annotation["processingInformation"]["swathProcParamsList"]["swathProcParams"]
@@ -159,10 +166,7 @@ class ThermalNoise:
         if isinstance(params, dict):
             params = [params]
         elif not isinstance(params, list):
-            denoise_logger.error(
-                f"Unexpected swath processing parameters type: {type(params)}"
-            )
-            sys.exit(128)
+            raise InvalidInputError(f"Unexpected swath processing parameters type: {type(params)}")
 
         self.swath_params = [item for item in params if item.get("swath") == self.swath_id]
 
@@ -187,7 +191,7 @@ class ThermalNoise:
             vy = float(velocity["y"])
             vz = float(velocity["z"])
 
-            norm = math.sqrt(vx ** 2 + vy ** 2 + vz ** 2)
+            norm = math.sqrt(vx**2 + vy**2 + vz**2)
             self.velocities.append(norm)
 
         # info from auxiliary files
@@ -196,17 +200,23 @@ class ThermalNoise:
         # annotation info that does not change between bursts/blocks: read only once
         self.antenna_patterns = read_antenna_patterns(self.metadata_dict, self.swath_id)
         self.pg_correction_factors, self.pg_az_t = read_pg_correction_list(self.annotation, self.swath_id)
+        if self.pg_correction_factors.size == 0:
+            raise ValueError(
+                f"No valid PG replica records annotated for swath {self.swath_id}: the PG correction cannot be computed"
+            )
         self.orbit = build_orbit(self.metadata_dict)
 
         # other info
         self.get_noise_power_correction(noise_power_from_l0)
         self.range_over_sampling_factor = self.sampling_freq_afterdecimation() / self.rg_bandwidth()
-        self.rel_burst = None # only for TOPSAR SLC
+        # the IPF stripmap and wave mode noise vectors are not corrected for the range oversampling factor
+        if self.product_id.startswith(("SM", "WV")):
+            self.range_over_sampling_factor = 1.0
+        self.rel_burst = None  # burst (SLC) or antenna pattern block index
         self.range_t = None
         self.range_distances = None
         self.range_spread_loss = None
 
-    
     def get_azimuth_processing(self, swath_name):
         """
         Return the annotated azimuth processing parameters of a swath.
@@ -279,7 +289,7 @@ class ThermalNoise:
         self.azi_angle_incr = aux_info.get_azi_angle_incr(self.swath_id, self.polarization)
         self.absolute_calibration_constant = aux_info.get_abs_cal(self.swath_id, self.polarization)
         self.noise_calibration_factor = aux_info.get_noise_cal(self.swath_id, self.polarization)
-        
+
         # from INS
         self.pg_reference = aux_info.get_pg_reference(self.swath_id, self.polarization)
         self.expected_noise_value = aux_info.get_expected_noise_value(self.swath_id, self.polarization)
@@ -319,9 +329,8 @@ class ThermalNoise:
             if element.text == self.swath_id:
                 rg_bandwidth = float(
                     self.annotation.find(
-                        "imageAnnotation/processingInformation/swathProcParamsList/swathProcParams[{}]/rangeProcessing/totalBandwidth".format(
-                            ind + 1
-                        )
+                        "imageAnnotation/processingInformation/swathProcParamsList/"
+                        f"swathProcParams[{ind + 1}]/rangeProcessing/totalBandwidth"
                     ).text
                 )
                 return rg_bandwidth
@@ -342,16 +351,14 @@ class ThermalNoise:
         ValueError
             If the downlink information of the subswath is not found in the annotation.
         """
-        data = self.annotation.findall(
-            "generalAnnotation/downlinkInformationList/downlinkInformation/swath"
-        )
+        data = self.annotation.findall("generalAnnotation/downlinkInformationList/downlinkInformation/swath")
         for ind, element in enumerate(data):
             if element.text == self.swath_id:
                 sampling_freq_afterdecimation = float(
                     self.annotation.find(
-                        "generalAnnotation/downlinkInformationList/downlinkInformation[{}]/downlinkValues/rangeDecimation/samplingFrequencyAfterDecimation".format(
-                            ind + 1
-                        )
+                        "generalAnnotation/downlinkInformationList/"
+                        f"downlinkInformation[{ind + 1}]/downlinkValues/rangeDecimation/"
+                        "samplingFrequencyAfterDecimation"
                     ).text
                 )
                 return sampling_freq_afterdecimation
@@ -375,7 +382,9 @@ class ThermalNoise:
 
         pg_az_t = self.pg_az_t
 
-        pg_corr_az_central_t = np.interp(azimuth_T - pg_az_t[0], (pg_az_t - pg_az_t[0]).astype(float), self.pg_correction_factors)
+        pg_corr_az_central_t = np.interp(
+            azimuth_T - pg_az_t[0], (pg_az_t - pg_az_t[0]).astype(float), self.pg_correction_factors
+        )
 
         return pg_corr_az_central_t
 
@@ -397,13 +406,29 @@ class ThermalNoise:
         """
 
         if noise_power_from_l0 is None:
-            noise_power_correction_factors, noise_az_t = read_noise_power_correction_from_annotation(self.metadata_dict, self.swath_id)
+            noise_power_correction_factors, noise_az_t = read_noise_power_correction_from_annotation(
+                self.metadata_dict, self.swath_id
+            )
         else:
-            noise_az_t = noise_power_from_l0.get((self.swath_id,self.polarization))[0]
-            noise_power_correction_factors = noise_power_from_l0.get((self.swath_id,self.polarization))[1]
+            if (self.swath_id, self.polarization) not in noise_power_from_l0:
+                raise ValueError(
+                    f"No noise measurements for {self.swath_id} {self.polarization} in the L0N product "
+                    f"(available: {', '.join(' '.join(k) for k in noise_power_from_l0)})"
+                )
+            noise_az_t, noise_power_correction_factors = noise_power_from_l0[(self.swath_id, self.polarization)]
+
+            # stripmap and wave mode: the IPF annotates the noise measurements at the packet sensing time shifted by
+            # a constant offset (the sensing to zero-Doppler shift of the data-take, or of the wave mode imagette),
+            # so the L0N times are aligned to the annotated noise list
+            if self.product_id.startswith(("SM", "WV")):
+                noise_az_t = self.align_l0n_noise_times(noise_az_t)
 
         # discard noise pulses
-        self.noise_az_t, self.noise_power_correction_factors, self.outlier_detected = remove_outliers(noise_az_t, noise_power_correction_factors, self.expected_noise_value)
+        self.noise_az_t, self.noise_power_correction_factors, self.outlier_detected = remove_outliers(
+            azimuth_times=noise_az_t,
+            noise_pulses=noise_power_correction_factors,
+            expected_noise_value=self.expected_noise_value,
+        )
 
         for ind in range(len(self.outlier_detected)):
             formatted = self.outlier_detected[ind][1].isoformat(timespec="microseconds").rstrip("Z")
@@ -411,9 +436,43 @@ class ThermalNoise:
 
         # all noise pulses discarded: fall back to the nominal expected noise from AUX_INS
         if self.noise_power_correction_factors.size == 0 and len(noise_az_t) > 0:
-            denoise_logger.warning(f"All noise pulses discarded for {self.swath_id} {self.polarization}: using nominal noise value from AUX_INS")
+            denoise_logger.warning(
+                f"All noise pulses discarded for {self.swath_id} {self.polarization}: "
+                "using nominal noise value from AUX_INS"
+            )
             self.noise_az_t = np.array(noise_az_t)
             self.noise_power_correction_factors = np.full(self.noise_az_t.size, self.expected_noise_value)
+
+    def align_l0n_noise_times(self, noise_az_t):
+        """
+        Shift the L0N noise measurement times onto the time reference of the annotated noise list.
+
+        The offset is the difference between the first annotated noise time and the first L0N noise time. It is used
+        for stripmap and wave mode products, where the annotated noise times are the L0N packet times shifted by a
+        constant offset of the data-take or imagette (about 0.3-0.4 s), not derivable from the GRD annotation.
+
+        Parameters
+        ----------
+        noise_az_t : list of PreciseDateTime
+            Times of the L0N noise measurements.
+
+        Returns
+        -------
+        list of PreciseDateTime
+            Shifted times, or `noise_az_t` unchanged (with a warning) if the annotated noise list is empty.
+        """
+
+        _, annotated_az_t = read_noise_power_correction_from_annotation(self.metadata_dict, self.swath_id)
+        if len(annotated_az_t) == 0 or len(noise_az_t) == 0:
+            denoise_logger.warning(
+                f"No annotated noise times for {self.swath_id} {self.polarization}: L0N noise times are not aligned"
+            )
+            return noise_az_t
+
+        offset = annotated_az_t[0] - noise_az_t[0]
+        denoise_logger.debug(f"L0N noise times shifted by {offset:.6f} s to match the annotated noise list")
+
+        return [t + offset for t in noise_az_t]
 
     def noise_power_computation(self, azimuth_T):
         """
@@ -432,7 +491,7 @@ class ThermalNoise:
         """
 
         # convert reference times into seconds relative to the first noise azimuth time
-        azimuth_T_sec = (azimuth_T - self.noise_az_t[0])
+        azimuth_T_sec = azimuth_T - self.noise_az_t[0]
         noise_az_t_sec = np.array([(t - self.noise_az_t[0]) for t in self.noise_az_t])
 
         # perform interpolation in float domain
@@ -470,7 +529,7 @@ class ThermalNoise:
         final_elevation_pattern_gain = np.interp(
             self.range_t,
             self.antenna_patterns["slant_range_t"][idx],
-            self.antenna_patterns["elevation_pattern_gain"][idx]
+            self.antenna_patterns["elevation_pattern_gain"][idx],
         )
 
         return final_elevation_pattern_gain
@@ -496,9 +555,7 @@ class ThermalNoise:
         idx = closest_antenna_pattern_index(self.antenna_patterns, azimuth_T)
 
         final_incidence_angles = np.interp(
-            self.range_t,
-            self.antenna_patterns["slant_range_t"][idx],
-            self.antenna_patterns["incidence_angles"][idx]
+            self.range_t, self.antenna_patterns["slant_range_t"][idx], self.antenna_patterns["incidence_angles"][idx]
         )
         return final_incidence_angles
 
@@ -509,10 +566,11 @@ class ThermalNoise:
         Returns
         -------
         float
-            Squared AUX_PP1 gain divided by the range oversampling factor.
+            Squared AUX_PP1 gain divided by the range oversampling factor (`range_over_sampling_factor`, equal to 1
+            for stripmap and wave mode products).
         """
 
-        k_proc = ( self.aux_pp1_calib / np.sqrt(self.range_over_sampling_factor) ) ** 2
+        k_proc = (self.aux_pp1_calib / np.sqrt(self.range_over_sampling_factor)) ** 2
 
         return k_proc
 
@@ -590,7 +648,8 @@ class ThermalNoise:
 
         The shrink factor is $1 - k_{DC} / k_{FM}$, where $k_{FM}$ is the azimuth FM rate of the burst
         (`rel_burst`) and $k_{DC}$ the Doppler centroid rate derived from the AUX_INS azimuth steering rate,
-        both evaluated at mid-range as in the IPF. It requires `range_t` and `rel_burst` to be set.
+        both evaluated at mid-range as in the IPF. It requires `range_t` and `rel_burst` to be set. For swaths without
+        antenna steering (stripmap and wave mode, AUX_INS steering rate equal to zero) the shrink factor is 1.
 
         Parameters
         ----------
@@ -607,15 +666,23 @@ class ThermalNoise:
         if self.range_t is None or self.rel_burst is None:
             raise ValueError("range_t and rel_burst must be set before computing the shrink factor")
 
+        # no antenna steering (stripmap, wave mode): the Doppler centroid rate is zero, so the shrink factor is 1
+        if self.azimuth_steering_rate == 0:
+            self.shrink_factor = 1.0
+            return
+
         range_times = self.range_t
 
         # deramping matrix
-        FM_rate, az_mid_time = extract_FR_info(self.metadata_dict, range_times, self.rel_burst, self.is_grd, self.swath_id,
-                                               azimuth_time=azimuth_time)
+        FM_rate, az_mid_time = extract_FR_info(
+            self.metadata_dict, range_times, self.rel_burst, self.is_grd, self.swath_id, azimuth_time=azimuth_time
+        )
         FM_rate_mid = FM_rate[range_times.size // 2]
 
-        AR_vec = extract_AR_info(self.metadata_dict, az_mid_time, range_times, self.azimuth_steering_rate, orbit=self.orbit)
-            
+        AR_vec = extract_AR_info(
+            self.metadata_dict, az_mid_time, range_times, self.azimuth_steering_rate, orbit=self.orbit
+        )
+
         # give back FM rate and DC rate evaluated at mid-range like IPF
         doppler_centroid_rate = AR_vec[range_times.size // 2]
 
@@ -634,9 +701,9 @@ class ThermalNoise:
             Slant range times of the noise vector samples [s].
         """
 
-        self.range_t = range_t # [s]
+        self.range_t = range_t  # [s]
         self.range_distances = self.range_t * speed_of_light / 2  # [m]
-        self.range_spread_loss  = (R_REF / self.range_distances) ** 4
+        self.range_spread_loss = (R_REF / self.range_distances) ** 4
 
     def reconstruct_noise_norm_factor(self):
         """
@@ -683,16 +750,14 @@ class ThermalNoise:
         window = hamming(window_len, alpha=self.azi_window_coefficient)
 
         look_overlap = get_look_overlap_samples(
-            window_len=window_len,
-            bw_in_samples=bw_in_samples,
-            number_of_looks=self.number_of_looks
+            window_len=window_len, bw_in_samples=bw_in_samples, number_of_looks=self.number_of_looks
         )
 
         look_start_indices = get_start_indices(
             look_overlap=look_overlap,
             window_len=window_len,
             in_line_len=fft_length,
-            number_of_looks=self.number_of_looks
+            number_of_looks=self.number_of_looks,
         )
 
         # 2. Angle computation
@@ -709,9 +774,7 @@ class ThermalNoise:
         input_start_angle = -self.azi_angle_incr * (self.aap_gain_count - 1) / 2
 
         output_az_axis = np.arange(fft_length) * angle_incr_deg + output_start_angle
-        input_az_axis = (
-            np.arange(self.aap_gain_count) * self.azi_angle_incr + input_start_angle
-        )
+        input_az_axis = np.arange(self.aap_gain_count) * self.azi_angle_incr + input_start_angle
 
         # 3. Antenna pattern interpolation and correction
 
@@ -728,7 +791,7 @@ class ThermalNoise:
             window=window,
             bw_in_samples=bw_in_samples,
             look_start_indices=look_start_indices,
-            correct_spectra=self.apply_azi_ant_pattern
+            correct_spectra=self.apply_azi_ant_pattern,
         )
 
         sum_window_sq_noise = update_window_noise_norm(
@@ -736,7 +799,7 @@ class ThermalNoise:
             window=window,
             look_start_indices=look_start_indices,
             in_line_len=fft_length,
-            correct_spectra=self.apply_azi_ant_pattern
+            correct_spectra=self.apply_azi_ant_pattern,
         )
 
         # 5. Noise normalization factor computation
@@ -760,7 +823,9 @@ class ThermalNoise:
 
         noise_rng_norm_factor = rg_bw_samples / int(np.round(rg_bw_samples))
 
-        denoise_logger.debug(f"Noise azimuth norm factor: {noise_azi_norm_factor}, range norm factor: {noise_rng_norm_factor}")
+        denoise_logger.debug(
+            f"Noise azimuth norm factor: {noise_azi_norm_factor}, range norm factor: {noise_rng_norm_factor}"
+        )
 
         self.noise_norm_factor = noise_azi_norm_factor * noise_rng_norm_factor
 

@@ -8,6 +8,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
 ]
 dynamic = ["version"]
@@ -54,3 +58,10 @@ include = [
     "pyproject.toml",
     "scripts/compare_noise.py"
 ]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle, bugbear, isort, pyupgrade
+select = ["F", "E", "B", "I", "UP"]

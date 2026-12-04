@@ -9,7 +9,6 @@ ground-to-slant range conversions, outlier rejection of noise pulses in noise po
 """
 
 import numpy as np
-
 from perseo_core.timing import PreciseDateTime
 
 from s1_denoise import NOISE_LOWER_BOUND, NOISE_UPPER_BOUND
@@ -37,6 +36,7 @@ def linear_to_db(value, is_amplitude=False):
 
     return float(db) if db.ndim == 0 else db
 
+
 def db_to_linear(value, is_amplitude=False):
     """
     Convert values from dB to linear scale.
@@ -46,7 +46,8 @@ def db_to_linear(value, is_amplitude=False):
     value : float or array_like
         Value(s) in dB.
     is_amplitude : bool, optional
-        If True, an amplitude is returned (``10 ** (x / 20)``), otherwise a power (``10 ** (x / 10)``). Default is False.
+        If True, an amplitude is returned (``10 ** (x / 20)``), otherwise a power (``10 ** (x / 10)``).
+        Default is False.
 
     Returns
     -------
@@ -56,8 +57,9 @@ def db_to_linear(value, is_amplitude=False):
 
     factor = 20 if is_amplitude else 10
     linear = 10 ** (np.asarray(value, dtype=float) / factor)
-    
+
     return float(linear) if linear.ndim == 0 else linear
+
 
 def iso_to_datetime(iso_str: str) -> PreciseDateTime:
     """
@@ -74,6 +76,7 @@ def iso_to_datetime(iso_str: str) -> PreciseDateTime:
         Corresponding time.
     """
     return PreciseDateTime.fromisoformat(iso_str)
+
 
 def get_range_boundaries(swath_merges, subswath, az_time: str | PreciseDateTime):
     """
@@ -112,25 +115,23 @@ def get_range_boundaries(swath_merges, subswath, az_time: str | PreciseDateTime)
         raise TypeError("az_time must be str or PreciseDateTime")
 
     for swath_merge in swath_merges:
-
         if swath_merge["swath"] == subswath:
-            
             swath_bounds = ensure_list(swath_merge["swathBoundsList"]["swathBounds"])
-            
+
             closest_swath_merge = max(
-                (k for k in swath_bounds
-                if PreciseDateTime.fromisoformat(k["azimuthTime"]) <= az_time),
+                (k for k in swath_bounds if PreciseDateTime.fromisoformat(k["azimuthTime"]) <= az_time),
                 key=lambda k: PreciseDateTime.fromisoformat(k["azimuthTime"]),
-                default=swath_bounds[0]
+                default=swath_bounds[0],
             )
 
             first_range_sample = int(closest_swath_merge["firstRangeSample"])
-            last_range_sample = int(closest_swath_merge["lastRangeSample"]) 
+            last_range_sample = int(closest_swath_merge["lastRangeSample"])
 
             return first_range_sample, last_range_sample
 
     available = [swath_merge["swath"] for swath_merge in swath_merges]
     raise ValueError(f"Subswath {subswath} not found in the swath merge list (available: {', '.join(available)})")
+
 
 def ground2slant(start_az_time, gr_array, coordinate_conversions):
     """
@@ -157,18 +158,18 @@ def ground2slant(start_az_time, gr_array, coordinate_conversions):
 
     # select closest GRSR polynomial in azimuth
     cc = min(
-        coordinate_conversions,
-        key=lambda cc: abs(iso_to_datetime(cc["azimuthTime"]) - iso_to_datetime(start_az_time))
+        coordinate_conversions, key=lambda cc: abs(iso_to_datetime(cc["azimuthTime"]) - iso_to_datetime(start_az_time))
     )
 
     # GRSR polynomial: sr = P(gr - gr0) (sr0 is the origin of the SRGR polynomial only)
     gr0 = float(cc["gr0"])
-    grsr_coeffs = [float(c) for c in cc["grsrCoefficients"]['#text'].split(' ')]
+    grsr_coeffs = [float(c) for c in cc["grsrCoefficients"]["#text"].split(" ")]
 
     delta_gr = gr_array - gr0
     sr_array = np.polyval(grsr_coeffs[::-1], delta_gr)  # np.polyval usa coeff in ordine decrescente
 
     return sr_array
+
 
 def slant2ground(start_az_time, sim_noise_sr, sin_incidence_sr, coordinate_conversions, sr_distances):
     """
@@ -204,8 +205,7 @@ def slant2ground(start_az_time, sim_noise_sr, sin_incidence_sr, coordinate_conve
 
     # select closest SRGR polynomial in azimuth
     cc = min(
-        coordinate_conversions,
-        key=lambda cc: abs(iso_to_datetime(cc["azimuthTime"]) - iso_to_datetime(start_az_time))
+        coordinate_conversions, key=lambda cc: abs(iso_to_datetime(cc["azimuthTime"]) - iso_to_datetime(start_az_time))
     )
 
     sr0 = float(cc["sr0"])
@@ -223,6 +223,7 @@ def slant2ground(start_az_time, sim_noise_sr, sin_incidence_sr, coordinate_conve
     sin_incidence_gr = np.interp(gr_grid, gr, sin_incidence_sr, left=np.nan, right=np.nan)
 
     return sim_noise_gr, sin_incidence_gr
+
 
 def remove_outliers(azimuth_times, noise_pulses, expected_noise_value):
     """
@@ -252,7 +253,10 @@ def remove_outliers(azimuth_times, noise_pulses, expected_noise_value):
 
     azimuth_times = np.array(azimuth_times)
     noise_pulses = np.array(noise_pulses, dtype=float)
-    min_value, max_value = expected_noise_value * db_to_linear(-NOISE_LOWER_BOUND), expected_noise_value * db_to_linear(NOISE_UPPER_BOUND)
+    min_value, max_value = (
+        expected_noise_value * db_to_linear(-NOISE_LOWER_BOUND),
+        expected_noise_value * db_to_linear(NOISE_UPPER_BOUND),
+    )
 
     # Detect outliers
     mask = (noise_pulses < min_value) | (noise_pulses > max_value)
@@ -266,6 +270,7 @@ def remove_outliers(azimuth_times, noise_pulses, expected_noise_value):
     noise_pulses_clean = noise_pulses[~mask]
 
     return azimuth_times_clean, noise_pulses_clean, outlier_indices
+
 
 def ensure_list(x) -> list:
     """

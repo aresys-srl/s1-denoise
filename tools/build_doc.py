@@ -20,8 +20,9 @@ def main() -> int:
 
     # On pull requests GITHUB_REF_NAME is "<number>/merge": use the source branch instead.
     # Any "/" (also in branch names) is replaced, since the tag is part of the archive name.
-    tag = (os.getenv("CI_COMMIT_TAG") or os.getenv("GITHUB_HEAD_REF")
-           or os.getenv("GITHUB_REF_NAME") or "dev").replace("/", "-")
+    tag = (os.getenv("CI_COMMIT_TAG") or os.getenv("GITHUB_HEAD_REF") or os.getenv("GITHUB_REF_NAME") or "dev").replace(
+        "/", "-"
+    )
     sha = os.getenv("CI_COMMIT_SHORT_SHA")
     if sha is None:
         try:

@@ -20,6 +20,7 @@ QE_BLOCK_LEN = 128
 QE_HEADER_BITS = 8
 
 # BAQ 5-bit reconstruction tables (ICD; identical to the decodingParams of all the AUX_INS files)
+# fmt: off
 BAQ5_THIDX_THRESHOLD = 10   # simple reconstruction up to this THIDX (included), normal reconstruction above
 BAQ5_M_CODE = 15            # saturated code magnitude, replaced by the simple reconstruction level
 BAQ5_SIMPLE_RECONSTRUCTION_LEVELS = np.array([15, 15, 15, 15, 15, 15, 15.44, 15.56, 16.11, 16.38, 16.65])
@@ -43,6 +44,7 @@ SIGMA_FACTORS = np.array([
     218.39, 219.65, 220.9, 222.15, 223.41, 224.66, 225.91, 227.17, 228.42, 229.67, 230.93, 232.18, 233.43, 234.69, 235.94, 237.19,
     238.45, 239.7, 240.95, 242.21, 243.46, 244.71, 245.97, 247.22, 248.47, 249.73, 250.98, 252.23, 253.49, 254.74, 255.99, 255.99,
 ])
+# fmt: on
 
 
 def _section_align(bit_pos: int) -> int:

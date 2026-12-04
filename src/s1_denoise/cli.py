@@ -9,9 +9,10 @@ files, generates noise profiles, writes output XML files, and, when the nominal 
 in the input product, computes the mean and maximum absolute error against them.
 """
 
-import click
-from pathlib import Path
 import sys
+from pathlib import Path
+
+import click
 
 from s1_denoise import __version__
 from s1_denoise.api import run_job_order
@@ -21,9 +22,7 @@ from s1_denoise.logger import denoise_logger, setup_logger
 
 @click.command()
 @click.version_option(__version__, prog_name="denoise")
-@click.argument("job_order_path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path)
-)
+@click.argument("job_order_path", type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path))
 def denoise_cli(job_order_path):
     """
     Generate noise profiles starting from L1 SAFE files.

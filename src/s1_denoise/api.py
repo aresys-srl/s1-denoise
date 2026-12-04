@@ -18,13 +18,13 @@ from pathlib import Path
 
 from perseo_core.timing import PreciseDateTime
 
-from s1_denoise.logger import denoise_logger
-from s1_denoise.noise_profiles import generate_noise_profiles, print_exec_time
-from s1_denoise.jo_parser import JobOrder, find_l0n
 from s1_denoise.auxiliary_files import AuxiliaryFiles
-from s1_denoise.output import write_to_xml, OutputNoiseVectors_SLC, OutputNoiseVectors_GRD
 from s1_denoise.error_calculation import calculate_error
 from s1_denoise.exceptions import InputNotFoundError
+from s1_denoise.jo_parser import JobOrder, find_l0n
+from s1_denoise.logger import denoise_logger
+from s1_denoise.noise_profiles import generate_noise_profiles, print_exec_time
+from s1_denoise.output import OutputNoiseVectors_GRD, OutputNoiseVectors_SLC, write_to_xml
 
 
 def run_job_order(job_order_path: str | Path) -> list[Path]:
@@ -65,16 +65,18 @@ def run_job_order(job_order_path: str | Path) -> list[Path]:
     denoise_logger.debug("Starting noise processor...")
 
     # read auxiliary files
-    aux_files = AuxiliaryFiles(mission_id = jo.mission_id,
-                               pp1_path = jo.aux_pp1_filepath,
-                               cal_path = jo.aux_cal_filepath,
-                               ins_path = jo.aux_ins_filepath)
+    aux_files = AuxiliaryFiles(
+        mission_id=jo.mission_id,
+        pp1_path=jo.aux_pp1_filepath,
+        cal_path=jo.aux_cal_filepath,
+        ins_path=jo.aux_ins_filepath,
+    )
 
     # read file to process from Job Order
     product_path_list = [
         Path(file_name)
         for file_names in jo.input_files_to_process
-        for file_name in file_names['List_of_File_Names']['File_Name']
+        for file_name in file_names["List_of_File_Names"]["File_Name"]
     ]
 
     out_filepath_list = []
@@ -82,7 +84,6 @@ def run_job_order(job_order_path: str | Path) -> list[Path]:
     start_time = PreciseDateTime.now()
 
     for current_prod in product_path_list:
-
         # respective L0N product
         associated_l0n = find_l0n(l1a=current_prod, l0n_list=jo.input_l0n_files)
 
@@ -91,16 +92,15 @@ def run_job_order(job_order_path: str | Path) -> list[Path]:
 
         # generate output files
         for elem in noise_vectors_list:
-
             out_filepath = write_to_xml(noise=elem, output_path=jo.output_path, safe_path=current_prod)
             out_filepath_list.append(out_filepath)
 
             # if nominal noise files exist, calculate MAE
             nominal_noise = current_prod / "annotation/calibration" / (out_filepath.stem[2:] + ".xml")
             if nominal_noise.exists():
-
-                mae_on_denoise, max_err_on_denoise = calculate_error(nominal_noise_filepath=nominal_noise,
-                                                   denoise_filepath=out_filepath)
+                mae_on_denoise, max_err_on_denoise = calculate_error(
+                    nominal_noise_filepath=nominal_noise, denoise_filepath=out_filepath
+                )
 
                 if abs(mae_on_denoise) < 1.0:
                     denoise_logger.info(f"Mean absolute error on denoising: {mae_on_denoise:.2e} dB")
@@ -116,11 +116,9 @@ def run_job_order(job_order_path: str | Path) -> list[Path]:
     return out_filepath_list
 
 
-def reconstruct_noise(product: str | Path,
-                      aux_pp1: str | Path,
-                      aux_cal: str | Path,
-                      aux_ins: str | Path,
-                      l0n: str | Path | None = None) -> list[OutputNoiseVectors_SLC] | list[OutputNoiseVectors_GRD]:
+def reconstruct_noise(
+    product: str | Path, aux_pp1: str | Path, aux_cal: str | Path, aux_ins: str | Path, l0n: str | Path | None = None
+) -> list[OutputNoiseVectors_SLC] | list[OutputNoiseVectors_GRD]:
     """
     Reconstruct the noise range vectors of a single Sentinel-1 L1 product.
 
@@ -163,9 +161,11 @@ def reconstruct_noise(product: str | Path,
         if path is not None and not path.exists():
             raise InputNotFoundError(f"{label} not found: {path}")
 
-    aux_files = AuxiliaryFiles(mission_id = product.name[:3].upper(),
-                               pp1_path = aux_paths["AUX_PP1"],
-                               cal_path = aux_paths["AUX_CAL"],
-                               ins_path = aux_paths["AUX_INS"])
+    aux_files = AuxiliaryFiles(
+        mission_id=product.name[:3].upper(),
+        pp1_path=aux_paths["AUX_PP1"],
+        cal_path=aux_paths["AUX_CAL"],
+        ins_path=aux_paths["AUX_INS"],
+    )
 
     return generate_noise_profiles(prod=product, aux_files=aux_files, l0n_file=l0n)

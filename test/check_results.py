@@ -91,8 +91,9 @@ def latest_reference(reference_root: Path, exclude_version: str | None) -> Path 
     """Return the reference folder of the latest version, skipping `exclude_version`."""
     if not reference_root.is_dir():
         return None
-    versions = [d for d in reference_root.iterdir()
-                if d.is_dir() and VERSION_RE.match(d.name) and d.name != exclude_version]
+    versions = [
+        d for d in reference_root.iterdir() if d.is_dir() and VERSION_RE.match(d.name) and d.name != exclude_version
+    ]
     if not versions:
         return None
     return max(versions, key=lambda d: tuple(int(x) for x in d.name.split(".")))
@@ -151,7 +152,10 @@ def compare_xml(new_path: Path, ref_path: Path, rtol: float) -> tuple[bool, floa
                     if rel > rtol and not first_diff:
                         first_diff = f"{here}[{i}]: {a:.6e} instead of {b:.6e} (relative difference {rel:.1e})"
             elif (kind_new, val_new) != (kind_ref, val_ref):
-                first_diff = first_diff or f"{here}: {(new.text or '').strip()[:60]!r} instead of {(ref.text or '').strip()[:60]!r}"
+                first_diff = (
+                    first_diff
+                    or f"{here}: {(new.text or '').strip()[:60]!r} instead of {(ref.text or '').strip()[:60]!r}"
+                )
         for child_new, child_ref in zip(new, ref):
             walk(child_new, child_ref, here)
 
@@ -198,11 +202,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     parser.add_argument("--logs", type=Path, required=True, help="folder with the <job order>.log files")
     parser.add_argument("--results", type=Path, required=True, help="folder with the with-L0N and without-L0N outputs")
-    parser.add_argument("--reference-root", type=Path, help="folder with the reference outputs, one subfolder per version")
+    parser.add_argument(
+        "--reference-root", type=Path, help="folder with the reference outputs, one subfolder per version"
+    )
     parser.add_argument("--exclude-version", help="version not to use as reference (e.g. the version being released)")
     parser.add_argument("--rtol", type=float, default=1e-5, help="relative tolerance on floating point values")
-    parser.add_argument("--reference-report-only", action="store_true",
-                        help="report the differences from the reference without failing")
+    parser.add_argument(
+        "--reference-report-only", action="store_true", help="report the differences from the reference without failing"
+    )
     parser.add_argument("--summary", type=Path, help="Markdown file to append the summary to")
     parser.add_argument("--title", default="Integration tests", help="title of the summary")
     args = parser.parse_args()
@@ -229,8 +236,11 @@ def main() -> int:
         lines.append("Reference: none found, comparison skipped")
     lines.append("")
     lines += [f"> [!NOTE]\n> {n}" for n in notes]
-    lines += ["", "| Variant | Job order | Files | Max MAE [dB] | Max error [dB] | Max rel. diff vs reference | Reference |",
-              "|---|---|---:|---:|---:|---:|---|"]
+    lines += [
+        "",
+        "| Variant | Job order | Files | Max MAE [dB] | Max error [dB] | Max rel. diff vs reference | Reference |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ]
     for (variant, jo), s in by_jo.items():
         maes = [abs(r.mae) for r in s.files if r.mae is not None]
         maxs = [r.max_err for r in s.files if r.max_err is not None]
@@ -245,8 +255,10 @@ def main() -> int:
         else:
             ref = "–"
         mae_mark = " ❌" if maes and max(maes) >= MAE_THRESHOLD_DB else ""
-        lines.append(f"| {variant} | {jo} | {len(s.files)} | {fmt(max(maes) if maes else None)}{mae_mark} "
-                     f"| {fmt(max(maxs) if maxs else None)} | {fmt(max(rels) if rels else None, '.1e')} | {ref} |")
+        lines.append(
+            f"| {variant} | {jo} | {len(s.files)} | {fmt(max(maes) if maes else None)}{mae_mark} "
+            f"| {fmt(max(maxs) if maxs else None)} | {fmt(max(rels) if rels else None, '.1e')} | {ref} |"
+        )
 
     problems = []
     if no_mae:

@@ -35,8 +35,10 @@ is not set). If the AAP correction is not applied, AAP is not divided out:
 sum(w^2) is used in noiseProcGain and sum((AAP * w)^2) per look in windowNorm.
 """
 
-import numpy as np
 import math
+
+import numpy as np
+
 
 def find_fft_size(desired_fft_size):
     """
@@ -58,14 +60,25 @@ def find_fft_size(desired_fft_size):
         If `desired_fft_size` exceeds the largest supported FFT length.
     """
 
-    FFT_VALID_LENGTHS = [ 240, 256, 288, 320, 384, 480, 512, 576, 640, 720, 768, 960, 1024, 1152, 1300, 1400, 1584, 1800, 1950, 2080, 2464, 2560, 2880, 3072, 3564, 3750, 3822, 4096, 4400, 5000, 5760, 6144, 7840, 8100, 8400, 8640, 8736, 8820, 9072, 9216, 11520, 12288, 15360, 15552, 16000, 16384, 17280, 18000, 18480, 19008, 19440, 19500, 20000, 20580, 22400, 23760, 24576, 25920, 27648, 28800, 30720, 31104, 32000, 32768, 34560, 36000, 36864, 38400, 40000, 40960, 41472, 43200, 46080, 48000, 49152, 51200, 51840, 54000, 55296, 57600, 60000, 61440, 62208, 64000, 64800, 65536, 69120, 72000, 73728, 76800, 77760, 80000, 81920, 82944, 86400, 92160, 93312, 96000, 98304 ]
+    # fmt: off
+    FFT_VALID_LENGTHS = [
+        240, 256, 288, 320, 384, 480, 512, 576, 640, 720, 768, 960, 1024, 1152,
+        1300, 1400, 1584, 1800, 1950, 2080, 2464, 2560, 2880, 3072, 3564, 3750, 3822, 4096,
+        4400, 5000, 5760, 6144, 7840, 8100, 8400, 8640, 8736, 8820, 9072, 9216, 11520, 12288,
+        15360, 15552, 16000, 16384, 17280, 18000, 18480, 19008, 19440, 19500, 20000, 20580, 22400, 23760,
+        24576, 25920, 27648, 28800, 30720, 31104, 32000, 32768, 34560, 36000, 36864, 38400, 40000, 40960,
+        41472, 43200, 46080, 48000, 49152, 51200, 51840, 54000, 55296, 57600, 60000, 61440, 62208, 64000,
+        64800, 65536, 69120, 72000, 73728, 76800, 77760, 80000, 81920, 82944, 86400, 92160, 93312, 96000,
+        98304,
+    ]
+    # fmt: on
 
     for size in FFT_VALID_LENGTHS:
-
         if desired_fft_size <= size:
             return size
-        
+
     raise ValueError(f"No valid FFT size found for the desired FFT size {desired_fft_size}.")
+
 
 def update_window_noise_norm(data_spectra, window, look_start_indices, in_line_len, correct_spectra=True):
     """
@@ -104,7 +117,7 @@ def update_window_noise_norm(data_spectra, window, look_start_indices, in_line_l
     look_start_indices = np.asarray(look_start_indices, dtype=np.int64)
 
     window_len = window.size
-    window_sq = window ** 2
+    window_sq = window**2
 
     if data_spectra is None or not correct_spectra:
         return np.full(look_start_indices.size, np.sum(window_sq))
@@ -128,7 +141,9 @@ def update_window_noise_norm(data_spectra, window, look_start_indices, in_line_l
     return sum_window_sq_noise
 
 
-def calculate_window_norm_factor(data_spectra, bw_in_samples, in_line_len, window, look_start_indices, correct_spectra=True):
+def calculate_window_norm_factor(
+    data_spectra, bw_in_samples, in_line_len, window, look_start_indices, correct_spectra=True
+):
     """
     Compute the window normalization factor of each look (IPF ``LBP_GenerateLook::calcNormFactor``).
 
@@ -170,7 +185,7 @@ def calculate_window_norm_factor(data_spectra, bw_in_samples, in_line_len, windo
 
         selected = np.take(data_spectra, indices, mode="wrap")
 
-        sum_adjustment_sq = np.sum(selected ** 2)
+        sum_adjustment_sq = np.sum(selected**2)
 
     else:
         sum_adjustment_sq = bw_in_samples
@@ -179,11 +194,12 @@ def calculate_window_norm_factor(data_spectra, bw_in_samples, in_line_len, windo
         idx = (look_start_indices[:, None] + np.arange(window.size)) % in_line_len
         sum_window_sq = np.sum((data_spectra[idx] * window) ** 2, axis=1)
     else:
-        sum_window_sq = np.full(look_start_indices.size, np.sum(window ** 2))
+        sum_window_sq = np.full(look_start_indices.size, np.sum(window**2))
 
     window_norm_factor = sum_window_sq / sum_adjustment_sq
 
     return window_norm_factor
+
 
 def hamming(nsize, alpha):
     """
@@ -231,7 +247,8 @@ def hamming(nsize, alpha):
 
     return whamm
 
-def get_look_overlap_samples(window_len, bw_in_samples, number_of_looks = 1):
+
+def get_look_overlap_samples(window_len, bw_in_samples, number_of_looks=1):
     """
     Compute the look overlap in frequency samples, as in the IPF (``LBP_GenerateLook::initBlock``).
 
@@ -258,7 +275,8 @@ def get_look_overlap_samples(window_len, bw_in_samples, number_of_looks = 1):
 
     return int(math.ceil(extra_samples / (number_of_looks - 1.0)))
 
-def get_start_indices(look_overlap, window_len, in_line_len, number_of_looks = 1):
+
+def get_start_indices(look_overlap, window_len, in_line_len, number_of_looks=1):
     """
     Compute the start index of each look on the FFT grid.
 

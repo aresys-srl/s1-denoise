@@ -9,14 +9,14 @@ compute the mean and maximum absolute differences in dB between the two, after n
 scaling factor of the product.
 """
 
-import numpy as np
 import xml.etree.ElementTree as ET
-from scipy.interpolate import interp1d, RegularGridInterpolator
 
+import numpy as np
 from perseo_core.timing import PreciseDateTime
+from scipy.interpolate import RegularGridInterpolator, interp1d
 
-from s1_denoise.utils import linear_to_db
 from s1_denoise.s1safe import mode_from_safe_name
+from s1_denoise.utils import linear_to_db
 
 DN_VALUES = {
     ("IW", "SLC"): 237,
@@ -25,8 +25,9 @@ DN_VALUES = {
     ("EW", "GRD"): 1087,
     ("SM", "SLC"): 84.95,
     ("SM", "GRD"): 169.91,
-    ("WV", "SLC"): 1001.1544
+    ("WV", "SLC"): 1001.1544,
 }
+
 
 def read_noise_xml(path):
     """
@@ -142,10 +143,8 @@ def build_common_grid(times1, pixels_list1, times2, pixels_list2):
     """
 
     # Common pixel axis
-    min_pixel = max(min(p[0] for p in pixels_list1),
-                    min(p[0] for p in pixels_list2))
-    max_pixel = min(max(p[-1] for p in pixels_list1),
-                    max(p[-1] for p in pixels_list2))
+    min_pixel = max(min(p[0] for p in pixels_list1), min(p[0] for p in pixels_list2))
+    max_pixel = min(max(p[-1] for p in pixels_list1), max(p[-1] for p in pixels_list2))
 
     common_pixels = np.linspace(min_pixel, max_pixel, 1500)
 
@@ -202,7 +201,9 @@ def compare_noise(noise_file, denoise_file, dn):
     times1, pixels_list1, noise_list = read_noise_xml(noise_file)
     times2, pixels_list2, denoise_list = read_noise_xml(denoise_file)
 
-    common_pixels, times1_sec, times2_sec, common_times_sec = build_common_grid(times1, pixels_list1, times2, pixels_list2)
+    common_pixels, times1_sec, times2_sec, common_times_sec = build_common_grid(
+        times1, pixels_list1, times2, pixels_list2
+    )
 
     interp_noise = interpolate_noise(pixels_list1, noise_list, common_pixels)
     interp_denoise = interpolate_noise(pixels_list2, denoise_list, common_pixels)
@@ -279,9 +280,13 @@ def calculate_error(nominal_noise_filepath, denoise_filepath):
     prod_type = product_name[7:10]
     dn = DN_VALUES.get((mode, prod_type))
     if dn is None:
-        raise ValueError(f"Unsupported mode/product type for error calculation: {mode} {prod_type} "
-                         f"(supported: {', '.join(' '.join(k) for k in DN_VALUES)})")
+        raise ValueError(
+            f"Unsupported mode/product type for error calculation: {mode} {prod_type} "
+            f"(supported: {', '.join(' '.join(k) for k in DN_VALUES)})"
+        )
 
-    common_pixels, common_times_sec, diff_db, f1, f2, mean_error, max_error = compare_noise(nominal_noise_filepath, denoise_filepath, dn)
+    common_pixels, common_times_sec, diff_db, f1, f2, mean_error, max_error = compare_noise(
+        nominal_noise_filepath, denoise_filepath, dn
+    )
 
     return mean_error, max_error

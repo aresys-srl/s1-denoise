@@ -18,13 +18,12 @@ from pathlib import Path
 
 import numpy as np
 import sentinel1decoder as s1decoder
+from perseo_core.timing import PreciseDateTime
 from sentinel1decoder import BaqMode, ECCNumber, RxChannelId, SignalType
 
-from perseo_core.timing import PreciseDateTime
-
 from s1_denoise.baq_decoder import decode_baq_packet, quads_to_complex
-from s1_denoise.logger import denoise_logger
 from s1_denoise.exceptions import UnsupportedProductError
+from s1_denoise.logger import denoise_logger
 
 # Seconds between the GPS time epoch (1980-01-06T00:00:00) used by the "Coarse Time"/"Fine Time" packet fields and PreciseDateTime's own epoch (1985-01-01T00:00:00 UTC).
 _GPS_EPOCH_TO_PRECISEDATETIME_EPOCH_SEC = 157420800.0
@@ -157,7 +156,9 @@ def _channel_lines(dat_path: Path):
             for chunk_id, const, chunk_meta in sorted(data["_chunks"], key=lambda x: x[0]):
                 if const["signal_type"] == SignalType.NOISE:
                     if const["baq_mode"] != BaqMode.BAQ_5_BIT_MODE:
-                        raise NotImplementedError(f"Unsupported BAQ mode for NOISE packets in {key}: {const['baq_mode']}")
+                        raise NotImplementedError(
+                            f"Unsupported BAQ mode for NOISE packets in {key}: {const['baq_mode']}"
+                        )
                     burst_meta = chunk_meta
                     burst_lines = []
                     for packet_num, num_quads in zip(
@@ -175,7 +176,9 @@ def _channel_lines(dat_path: Path):
                     burst_lines = list(decoded[: len(burst_meta)])
 
                 data["lines"].extend(burst_lines)
-                data["times"].extend(_packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"]))
+                data["times"].extend(
+                    _packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"])
+                )
                 data["burst_sizes"].append(len(burst_lines))
 
             del data["_chunks"]
@@ -210,6 +213,7 @@ def _global_bias_correct_power(lines):
     q_bias = np.mean(all_imag)
     return [np.mean(np.abs((line.real - i_bias) + 1j * (line.imag - q_bias)) ** 2) for line in lines]
 
+
 def filter_rank_echoes(noise: dict, mission_id: str):
     """
     Discard biased noise measurements according to mission-specific rank echo sequences.
@@ -239,7 +243,6 @@ def filter_rank_echoes(noise: dict, mission_id: str):
 
     filtered = {}
     for (subswath, pol), (az_time, burst_powers) in noise.items():
-
         # the rank echo belongs to the first burst of the data take:
         # remove noise spike occurring in S1A/B, IW1 and EW1
         if mission_id.upper() in ["S1A", "S1B"]:
@@ -287,9 +290,11 @@ def filter_rank_echoes(noise: dict, mission_id: str):
         ew3_noise = filtered[("EW3", pol)][1]
         n_values = min(len(ew2_noise), len(ew3_noise))
         if len(ew2_noise) != len(ew3_noise):
-            denoise_logger.warning(f"EW2 and EW3 noise sequences have different lengths ({len(ew2_noise)} vs "
-                                   f"{len(ew3_noise)}) for polarization {pol}: only the first {n_values} EW2 values "
-                                   "are replaced")
+            denoise_logger.warning(
+                f"EW2 and EW3 noise sequences have different lengths ({len(ew2_noise)} vs "
+                f"{len(ew3_noise)}) for polarization {pol}: only the first {n_values} EW2 values "
+                "are replaced"
+            )
 
         # replace without changing the length of the EW2 sequence, to keep times and values aligned
         ew2_noise[1:n_values] = ew3_noise[1:n_values]

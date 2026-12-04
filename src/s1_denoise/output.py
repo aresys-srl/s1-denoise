@@ -9,17 +9,17 @@ concatenation and azimuth-time interpolation for GRD products, and serialises
 the results to noise XML files following the Sentinel-1 annotation format.
 """
 
-from lxml import etree
-from pathlib import Path
-import re
-import numpy as np
 import copy
+import re
+from pathlib import Path
+
+import numpy as np
+from lxml import etree
 from scipy.interpolate import interp1d
 
-from perseo_core.timing import PreciseDateTime
-
-from s1_denoise.utils import iso_to_datetime, get_range_boundaries, ensure_list
 from s1_denoise.logger import denoise_logger
+from s1_denoise.utils import ensure_list, get_range_boundaries, iso_to_datetime
+
 
 def get_lines_and_pixels(geolocation_info):
     """
@@ -38,25 +38,18 @@ def get_lines_and_pixels(geolocation_info):
         Output pixels, every 40 samples from 0, with the last pixel of the grid appended.
     """
 
-    grid_points = geolocation_info['geolocationGridPointList']['geolocationGridPoint']
+    grid_points = geolocation_info["geolocationGridPointList"]["geolocationGridPoint"]
 
-    unique_lines = sorted({
-        int(d['line'])
-        for d in grid_points
-        if 'line' in d and str(d['line']).isdigit()
-    })
+    unique_lines = sorted({int(d["line"]) for d in grid_points if "line" in d and str(d["line"]).isdigit()})
 
-    max_pixel = max({
-        int(d['pixel'])
-        for d in grid_points
-        if 'pixel' in d and str(d['pixel']).isdigit()
-    })
+    max_pixel = max({int(d["pixel"]) for d in grid_points if "pixel" in d and str(d["pixel"]).isdigit()})
 
     pixels = np.arange(0, max_pixel, 40)
     if pixels[-1] != max_pixel:
         pixels = np.append(pixels, max_pixel)
 
     return unique_lines, pixels
+
 
 class NoiseRangeVector_SLC:
     """
@@ -105,11 +98,12 @@ class NoiseRangeVector_SLC:
 
         noise = noise_values / sin_incidence
 
-        noise *= lut_value ** 2
+        noise *= lut_value**2
         noise = np.interp(self.pixels, np.arange(len(noise)), noise)
 
         self.noise_values = noise
         self.noiseRangeLut_count = len(self.noise_values)
+
 
 class NoiseRangeVector_GRD:
     """
@@ -151,7 +145,9 @@ class NoiseRangeVector_GRD:
         Number of output noise values.
     """
 
-    def __init__(self, start_az_time, noise_values, sin_incidence, line_no, pixels_array, sample_pixel_coords, lut_value):
+    def __init__(
+        self, start_az_time, noise_values, sin_incidence, line_no, pixels_array, sample_pixel_coords, lut_value
+    ):
 
         self.azimuthTime = start_az_time
         self.line = line_no
@@ -159,11 +155,12 @@ class NoiseRangeVector_GRD:
         self.pixel_count = len(self.pixels)
 
         noise = np.array(noise_values) / np.array(sin_incidence)
-        noise *= lut_value ** 2
+        noise *= lut_value**2
         noise = np.interp(np.array(self.pixels, dtype=float), sample_pixel_coords, noise)
 
         self.noise_values = noise
         self.noiseRangeLut_count = len(self.noise_values)
+
 
 class OutputNoiseVectors_SLC:
     """
@@ -211,16 +208,19 @@ class OutputNoiseVectors_SLC:
             if geo_grid_lines is None:
                 geo_grid_lines, pixels = get_lines_and_pixels(geo_grid_info)
 
-            noise_range_vec = NoiseRangeVector_SLC(start_az_time,
-                                                   geo_grid_lines[rel_burst] if line is None else line,
-                                                   pixels,
-                                                   sim_noise,
-                                                   sin_incidence,
-                                                   dn_value)
-            
+            noise_range_vec = NoiseRangeVector_SLC(
+                start_az_time,
+                geo_grid_lines[rel_burst] if line is None else line,
+                pixels,
+                sim_noise,
+                sin_incidence,
+                dn_value,
+            )
+
             self.noise_range_vectors.append(noise_range_vec)
 
         self.vector_count = len(noiseRangeVectors)
+
 
 class OutputNoiseVectors_GRD:
     """
@@ -270,12 +270,9 @@ class OutputNoiseVectors_GRD:
         subswath_extended = {}
         for subswath in subswaths:
             burst_indices = sorted(k[0] for k in noiseRangeVectors if k[1] == subswath)
-            sw_vectors = {
-                j: noiseRangeVectors[(burst_no, subswath)]
-                for j, burst_no in enumerate(burst_indices)
-            }
+            sw_vectors = {j: noiseRangeVectors[(burst_no, subswath)] for j, burst_no in enumerate(burst_indices)}
             subswath_extended[subswath] = extend_noise_grd(
-                sw_vectors, self.ads_header['startTime'], azimuth_time_interval, lines
+                sw_vectors, self.ads_header["startTime"], azimuth_time_interval, lines
             )
 
         # Step 2: for each output line, concatenate subswaths in range.
@@ -285,7 +282,7 @@ class OutputNoiseVectors_GRD:
         for i in range(tot_vec):
             # Azimuth time and line number are taken from the first subswath (same for all)
             az_time = subswath_extended[subswaths[0]][i][0]
-            line_no  = subswath_extended[subswaths[0]][i][3]
+            line_no = subswath_extended[subswaths[0]][i][3]
 
             noise = []
             sin_incidence = []
@@ -295,8 +292,8 @@ class OutputNoiseVectors_GRD:
             first_prec = None
 
             for subswath in subswaths:
-                noise_sw   = subswath_extended[subswath][i][1]
-                sin_incidence_sw  = subswath_extended[subswath][i][2]
+                noise_sw = subswath_extended[subswath][i][1]
+                sin_incidence_sw = subswath_extended[subswath][i][2]
 
                 # Retrieve the pixel range covered by this subswath at the current azimuth time
                 first, last = get_range_boundaries(swath_merges=swath_merges, subswath=subswath, az_time=az_time)
@@ -323,7 +320,9 @@ class OutputNoiseVectors_GRD:
 
             # Build the merged noise range vector for this azimuth line and store it
             pixel_line = calculate_pixel_line(pixels)
-            noise_range_vec = NoiseRangeVector_GRD(az_time, noise, sin_incidence, line_no, pixel_line, sample_pixel_coords, dn_value)
+            noise_range_vec = NoiseRangeVector_GRD(
+                az_time, noise, sin_incidence, line_no, pixel_line, sample_pixel_coords, dn_value
+            )
             self.noise_range_vectors.append(noise_range_vec)
 
         self.vector_count = len(self.noise_range_vectors)
@@ -355,10 +354,11 @@ def calculate_pixel_line(pixel_bound_list):
         if bound not in pixels:
             pixels.append(bound)
         start = bound + 1
-        
+
     pixel_string = [str(int(x)) for x in pixels]
 
     return pixel_string
+
 
 def grd_noise_lines(swath_merges, azimuth_time_interval):
     """
@@ -381,18 +381,19 @@ def grd_noise_lines(swath_merges, azimuth_time_interval):
         Sorted output lines.
     """
 
-    swath_bounds = [ensure_list(swath_merge['swathBoundsList']['swathBounds']) for swath_merge in swath_merges]
+    swath_bounds = [ensure_list(swath_merge["swathBoundsList"]["swathBounds"]) for swath_merge in swath_merges]
 
-    last_line = max(int(b['lastAzimuthLine']) for bounds in swath_bounds for b in bounds)
+    last_line = max(int(b["lastAzimuthLine"]) for bounds in swath_bounds for b in bounds)
     step = int(np.round(1.0 / azimuth_time_interval))
     lines = set(range(0, last_line, step)) | {last_line}
 
     # first and last line covered by all the subswaths
-    first_full_line = max(min(int(b['firstAzimuthLine']) for b in bounds) for bounds in swath_bounds)
-    last_full_line = min(max(int(b['lastAzimuthLine']) for b in bounds) for bounds in swath_bounds)
+    first_full_line = max(min(int(b["firstAzimuthLine"]) for b in bounds) for bounds in swath_bounds)
+    last_full_line = min(max(int(b["lastAzimuthLine"]) for b in bounds) for bounds in swath_bounds)
     lines |= {line for line in (first_full_line, last_full_line) if 0 < line < last_line}
 
     return sorted(lines)
+
 
 def extend_noise_grd(input_vectors, start_time, azimuth_time_interval, lines):
     """
@@ -446,11 +447,7 @@ def extend_noise_grd(input_vectors, start_time, azimuth_time_interval, lines):
     sin_incidence_old = np.stack([v[2] for v in resampled_vectors])
 
     interp_noise = interp1d(
-        az_times_old,
-        noise_old,
-        axis=0,
-        bounds_error=False,
-        fill_value=(noise_old[0], noise_old[-1])
+        az_times_old, noise_old, axis=0, bounds_error=False, fill_value=(noise_old[0], noise_old[-1])
     )
 
     interp_sin_incidence = interp1d(
@@ -458,22 +455,20 @@ def extend_noise_grd(input_vectors, start_time, azimuth_time_interval, lines):
         sin_incidence_old,
         axis=0,
         bounds_error=False,
-        fill_value=(sin_incidence_old[0], sin_incidence_old[-1])
+        fill_value=(sin_incidence_old[0], sin_incidence_old[-1]),
     )
 
     noise_new = interp_noise(az_times_new)
     sin_incidence_new = interp_sin_incidence(az_times_new)
 
     for i, line in enumerate(lines):
-
         # time rounded to the microsecond, as in the IPF noise annotation (isoformat truncates)
         az_time = (start + az_times_new[i] + 0.5e-6).isoformat(timespec="microseconds").rstrip("Z")
 
-        output_vectors.update({
-            i: (az_time, noise_new[i, :], sin_incidence_new[i, :], line)
-        })
+        output_vectors.update({i: (az_time, noise_new[i, :], sin_incidence_new[i, :], line)})
 
     return output_vectors
+
 
 def build_filename(header):
     """
@@ -492,21 +487,22 @@ def build_filename(header):
     str
         Output file name.
     """
-    
+
     def clean_time(s):
         """Remove the fractional seconds and all ``.``, ``-`` and ``:`` characters from a timestamp."""
         return re.sub(r"[.\-:]", "", s[:-7])
-        
-    filename = ( 
+
+    filename = (
         f"denoise"
         f"-{header['missionId']}-{header['swath']}-{header['productType']}-{header['polarisation']}-"
-        f"{clean_time(header['startTime'])}-{clean_time(header['stopTime'])}-"      # remove all ":", "." and "-" from timestamps
-        f"{header['absoluteOrbitNumber'].zfill(6)}-"                                # add 0 padding
-        f"{int(header['missionDataTakeId']):06x}-"                                  # convert mission datatake ID to hexadecimal
+        f"{clean_time(header['startTime'])}-{clean_time(header['stopTime'])}-"  # remove all ":", "." and "-" from timestamps
+        f"{header['absoluteOrbitNumber'].zfill(6)}-"  # add 0 padding
+        f"{int(header['missionDataTakeId']):06x}-"  # convert mission datatake ID to hexadecimal
         f"{header['imageNumber']}.xml"
     )
 
     return filename
+
 
 def write_to_xml(noise, output_path: Path, safe_path):
     """
@@ -547,13 +543,15 @@ def write_to_xml(noise, output_path: Path, safe_path):
         etree.SubElement(vec_elem, "azimuthTime").text = str(v.azimuthTime)
         etree.SubElement(vec_elem, "line").text = str(v.line)
 
-        etree.SubElement(vec_elem, "pixel", {"count": str(v.pixel_count)}).text = ' '.join(map(str, v.pixels))
-        etree.SubElement(vec_elem, "noiseRangeLut", {"count": str(v.noiseRangeLut_count)}).text = " ".join(f"{x:.6e}" for x in v.noise_values)
+        etree.SubElement(vec_elem, "pixel", {"count": str(v.pixel_count)}).text = " ".join(map(str, v.pixels))
+        etree.SubElement(vec_elem, "noiseRangeLut", {"count": str(v.noiseRangeLut_count)}).text = " ".join(
+            f"{x:.6e}" for x in v.noise_values
+        )
 
     xml_tree = etree.ElementTree(root)
 
     output_path = output_path / Path(safe_path.stem)
-    output_path.mkdir(parents=True, exist_ok=True) # check output folder exists
+    output_path.mkdir(parents=True, exist_ok=True)  # check output folder exists
     output_filename = build_filename(noise.ads_header)
     output_file_path = Path(str(output_path.resolve() / output_filename.lower()))
 

@@ -13,10 +13,12 @@ a structured log format that includes timestamp, hostname, processor name, versi
 """
 
 import logging
-import colorlog
-import socket 
+import socket
 
-from s1_denoise import __version__, PROCESSOR_NAME
+import colorlog
+
+from s1_denoise import PROCESSOR_NAME, __version__
+
 
 def setup_logger():
     """
@@ -35,33 +37,32 @@ def setup_logger():
     logging.Logger
         The configured ``denoise`` logger.
     """
-    
+
     # Check if the logger has already handlers attached
     logger = logging.getLogger("denoise")
 
     # Only set up logging if no handlers other than the NullHandler added on import are attached to this logger
     # (hasHandlers() would also look at ancestor loggers, e.g. a root logger configured by the host application)
     if all(isinstance(handler, logging.NullHandler) for handler in logger.handlers):
-
         logging.addLevelName(logging.NOTSET, "")
         logging.addLevelName(logging.DEBUG, "[D]")
         logging.addLevelName(logging.INFO, "[I]")
         logging.addLevelName(logging.WARNING, "[W]")
         logging.addLevelName(logging.ERROR, "[E]")
         logging.addLevelName(logging.CRITICAL, "[P]")
-        
+
         log_colors = {
-            '': 'green',
-            '[D]': 'cyan',
+            "": "green",
+            "[D]": "cyan",
             # '[I]': 'white',
-            '[W]': 'yellow',
-            '[E]': 'red',
-            '[P]': 'bold_red',
+            "[W]": "yellow",
+            "[E]": "red",
+            "[P]": "bold_red",
         }
 
-        HOSTNAME=socket.gethostname()
+        HOSTNAME = socket.gethostname()
 
-        LOG_STRING = f'%(asctime)s.%(msecs)03d000 {HOSTNAME} {PROCESSOR_NAME} {__version__} [%(process)d] %(levelname)s %(message)s'
+        LOG_STRING = f"%(asctime)s.%(msecs)03d000 {HOSTNAME} {PROCESSOR_NAME} {__version__} [%(process)d] %(levelname)s %(message)s"
         COLORED_LOG_STRING = "%(log_color)s" + LOG_STRING
         DATE_FMT = "%Y-%m-%dT%H:%M:%S"
 
@@ -86,6 +87,7 @@ def setup_logger():
         logger.propagate = False
 
     return logger
+
 
 denoise_logger = logging.getLogger("denoise")
 denoise_logger.addHandler(logging.NullHandler())

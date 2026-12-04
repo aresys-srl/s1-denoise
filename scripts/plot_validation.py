@@ -222,11 +222,25 @@ def _draw_group_labels(ax, labels, tick_lines=1):
         outermost = level == 0
         for first, last, label in _runs([group[: level + 1] for group in labels]):
             if not outermost:
-                ax.plot([first - 0.42, last + 0.42], [y + 0.012] * 2, transform=transform, clip_on=False,
-                        color=SEPARATOR, linewidth=0.8)
-            ax.text((first + last) / 2, y - 0.005, label[-1], transform=transform, ha="center", va="top",
-                    fontsize=10 if outermost else 9, fontweight="bold" if outermost else "normal",
-                    color=TEXT_PRIMARY)
+                ax.plot(
+                    [first - 0.42, last + 0.42],
+                    [y + 0.012] * 2,
+                    transform=transform,
+                    clip_on=False,
+                    color=SEPARATOR,
+                    linewidth=0.8,
+                )
+            ax.text(
+                (first + last) / 2,
+                y - 0.005,
+                label[-1],
+                transform=transform,
+                ha="center",
+                va="top",
+                fontsize=10 if outermost else 9,
+                fontweight="bold" if outermost else "normal",
+                color=TEXT_PRIMARY,
+            )
             if outermost and first > 0:
                 ax.axvline(first - 0.5, color=SEPARATOR, linewidth=0.8)
 
@@ -267,8 +281,17 @@ def grouped_bar_chart(mae, groups, path):
     _style_axes(ax)
     _draw_group_labels(ax, [labels for labels, _ in groups])
 
-    ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(SOURCES), fontsize=9,
-              handlelength=1.0, handleheight=1.0, labelcolor=TEXT_PRIMARY, borderaxespad=0.3)
+    ax.legend(
+        frameon=False,
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+        ncol=len(SOURCES),
+        fontsize=9,
+        handlelength=1.0,
+        handleheight=1.0,
+        labelcolor=TEXT_PRIMARY,
+        borderaxespad=0.3,
+    )
 
     fig.tight_layout()
     fig.savefig(path, dpi=DPI)
@@ -339,37 +362,81 @@ def box_plot(errors, ylabel, path):
         Output image path.
     """
 
-    keys = [(mission, mode) for mission in BATCH_MISSIONS for mode in MODES
-            if (mission, mode) in errors and mode in MODE_COLORS]
+    keys = [
+        (mission, mode)
+        for mission in BATCH_MISSIONS
+        for mode in MODES
+        if (mission, mode) in errors and mode in MODE_COLORS
+    ]
     data = [errors[key] for key in keys]
 
     fig, ax = plt.subplots(figsize=(max(5.5, 0.9 * len(keys) + 1.5), 3.9))
     for position, ((_, mode), values) in enumerate(zip(keys, data)):
         color = MODE_COLORS[mode]
-        ax.boxplot(values, positions=[position], widths=0.42, whis=(5, 95), showfliers=False, showmeans=True,
-                   patch_artist=True, zorder=3,
-                   boxprops=dict(facecolor=color + "59", edgecolor=color, linewidth=1.2),
-                   whiskerprops=dict(color=color, linewidth=1.2),
-                   capprops=dict(color=color, linewidth=1.2),
-                   medianprops=dict(color=TEXT_PRIMARY, linewidth=1.6),
-                   meanprops=dict(marker="D", markersize=5, markerfacecolor="white", markeredgecolor=TEXT_PRIMARY,
-                                  markeredgewidth=1.0))
+        ax.boxplot(
+            values,
+            positions=[position],
+            widths=0.42,
+            whis=(5, 95),
+            showfliers=False,
+            showmeans=True,
+            patch_artist=True,
+            zorder=3,
+            boxprops=dict(facecolor=color + "59", edgecolor=color, linewidth=1.2),
+            whiskerprops=dict(color=color, linewidth=1.2),
+            capprops=dict(color=color, linewidth=1.2),
+            medianprops=dict(color=TEXT_PRIMARY, linewidth=1.6),
+            meanprops=dict(
+                marker="D", markersize=5, markerfacecolor="white", markeredgecolor=TEXT_PRIMARY, markeredgewidth=1.0
+            ),
+        )
 
     _style_axes(ax, ylabel=ylabel, log=True)
     low = min(np.percentile(v, 5) for v in data)
     high = max(max(np.percentile(v, 95), v.mean()) for v in data)
     ax.set_ylim(low / 3, high * 3)
-    _draw_group_labels(ax, [(mission, f"{mode}\nn = {errors[(mission, mode)].size}") for mission, mode in keys],
-                       tick_lines=2)
+    _draw_group_labels(
+        ax, [(mission, f"{mode}\nn = {errors[(mission, mode)].size}") for mission, mode in keys], tick_lines=2
+    )
 
     modes = [mode for mode in MODE_COLORS if any(key[1] == mode for key in keys)]
-    handles = [plt.Line2D([], [], marker="s", linestyle="", markersize=9, markerfacecolor=MODE_COLORS[mode] + "59",
-                          markeredgecolor=MODE_COLORS[mode], markeredgewidth=1.2, label=mode) for mode in modes]
-    handles += [plt.Line2D([], [], color=TEXT_PRIMARY, linewidth=1.6, label="Median"),
-               plt.Line2D([], [], marker="D", linestyle="", markersize=5, markerfacecolor="white",
-                          markeredgecolor=TEXT_PRIMARY, label="Mean")]
-    ax.legend(handles=handles, frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(handles), fontsize=9,
-              labelcolor=TEXT_PRIMARY, borderaxespad=0.3)
+    handles = [
+        plt.Line2D(
+            [],
+            [],
+            marker="s",
+            linestyle="",
+            markersize=9,
+            markerfacecolor=MODE_COLORS[mode] + "59",
+            markeredgecolor=MODE_COLORS[mode],
+            markeredgewidth=1.2,
+            label=mode,
+        )
+        for mode in modes
+    ]
+    handles += [
+        plt.Line2D([], [], color=TEXT_PRIMARY, linewidth=1.6, label="Median"),
+        plt.Line2D(
+            [],
+            [],
+            marker="D",
+            linestyle="",
+            markersize=5,
+            markerfacecolor="white",
+            markeredgecolor=TEXT_PRIMARY,
+            label="Mean",
+        ),
+    ]
+    ax.legend(
+        handles=handles,
+        frameon=False,
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+        ncol=len(handles),
+        fontsize=9,
+        labelcolor=TEXT_PRIMARY,
+        borderaxespad=0.3,
+    )
 
     fig.tight_layout()
     fig.savefig(path, dpi=DPI)
@@ -418,14 +485,28 @@ def main(argv=None):
     """
 
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--cross-type-csv", type=Path, default=DEFAULT_CROSS_TYPE_CSV,
-                        help=f"cross-type test results (default: {DEFAULT_CROSS_TYPE_CSV.relative_to(REPO_DIR)})")
-    parser.add_argument("--batch-csv", type=Path, default=DEFAULT_BATCH_CSV,
-                        help=f"one day analysis results (default: {DEFAULT_BATCH_CSV.relative_to(REPO_DIR)})")
-    parser.add_argument("--output-dir", type=Path, action="append", dest="output_dirs",
-                        help="output directory, can be repeated (default: technical_note/img and docs/assets/images)")
-    parser.add_argument("--figures", nargs="+", choices=list(FIGURES), default=list(FIGURES),
-                        help="figures to generate (default: all)")
+    parser.add_argument(
+        "--cross-type-csv",
+        type=Path,
+        default=DEFAULT_CROSS_TYPE_CSV,
+        help=f"cross-type test results (default: {DEFAULT_CROSS_TYPE_CSV.relative_to(REPO_DIR)})",
+    )
+    parser.add_argument(
+        "--batch-csv",
+        type=Path,
+        default=DEFAULT_BATCH_CSV,
+        help=f"one day analysis results (default: {DEFAULT_BATCH_CSV.relative_to(REPO_DIR)})",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        action="append",
+        dest="output_dirs",
+        help="output directory, can be repeated (default: technical_note/img and docs/assets/images)",
+    )
+    parser.add_argument(
+        "--figures", nargs="+", choices=list(FIGURES), default=list(FIGURES), help="figures to generate (default: all)"
+    )
     args = parser.parse_args(argv)
 
     csv_paths = {"cross-type": args.cross_type_csv, "batch": args.batch_csv}

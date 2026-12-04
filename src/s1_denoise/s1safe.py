@@ -1445,7 +1445,10 @@ class S1Roi:
 
     def __repr__(self):
         """Return a string listing the ROI fields."""
-        return f"range_start_idx:{self.range_start_idx} azi_start_idx:{self.azi_start_idx} num_range_samples:{self.num_range_samples} num_azi_lines:{self.num_azi_lines}"
+        return (
+            f"range_start_idx:{self.range_start_idx} azi_start_idx:{self.azi_start_idx} "
+            f"num_range_samples:{self.num_range_samples} num_azi_lines:{self.num_azi_lines}"
+        )
 
     def as_tuple(self):
         """

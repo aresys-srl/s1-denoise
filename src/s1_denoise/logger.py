@@ -62,7 +62,10 @@ def setup_logger():
 
         HOSTNAME = socket.gethostname()
 
-        LOG_STRING = f"%(asctime)s.%(msecs)03d000 {HOSTNAME} {PROCESSOR_NAME} {__version__} [%(process)d] %(levelname)s %(message)s"
+        LOG_STRING = (
+            f"%(asctime)s.%(msecs)03d000 {HOSTNAME} {PROCESSOR_NAME} {__version__} "
+            "[%(process)d] %(levelname)s %(message)s"
+        )
         COLORED_LOG_STRING = "%(log_color)s" + LOG_STRING
         DATE_FMT = "%Y-%m-%dT%H:%M:%S"
 

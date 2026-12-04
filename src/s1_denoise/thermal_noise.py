@@ -329,7 +329,8 @@ class ThermalNoise:
             if element.text == self.swath_id:
                 rg_bandwidth = float(
                     self.annotation.find(
-                        f"imageAnnotation/processingInformation/swathProcParamsList/swathProcParams[{ind + 1}]/rangeProcessing/totalBandwidth"
+                        "imageAnnotation/processingInformation/swathProcParamsList/"
+                        f"swathProcParams[{ind + 1}]/rangeProcessing/totalBandwidth"
                     ).text
                 )
                 return rg_bandwidth
@@ -355,7 +356,9 @@ class ThermalNoise:
             if element.text == self.swath_id:
                 sampling_freq_afterdecimation = float(
                     self.annotation.find(
-                        f"generalAnnotation/downlinkInformationList/downlinkInformation[{ind + 1}]/downlinkValues/rangeDecimation/samplingFrequencyAfterDecimation"
+                        "generalAnnotation/downlinkInformationList/"
+                        f"downlinkInformation[{ind + 1}]/downlinkValues/rangeDecimation/"
+                        "samplingFrequencyAfterDecimation"
                     ).text
                 )
                 return sampling_freq_afterdecimation
@@ -434,7 +437,8 @@ class ThermalNoise:
         # all noise pulses discarded: fall back to the nominal expected noise from AUX_INS
         if self.noise_power_correction_factors.size == 0 and len(noise_az_t) > 0:
             denoise_logger.warning(
-                f"All noise pulses discarded for {self.swath_id} {self.polarization}: using nominal noise value from AUX_INS"
+                f"All noise pulses discarded for {self.swath_id} {self.polarization}: "
+                "using nominal noise value from AUX_INS"
             )
             self.noise_az_t = np.array(noise_az_t)
             self.noise_power_correction_factors = np.full(self.noise_az_t.size, self.expected_noise_value)

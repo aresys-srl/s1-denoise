@@ -266,7 +266,8 @@ class OutputNoiseVectors_GRD:
         lines = grd_noise_lines(swath_merges, azimuth_time_interval)
 
         # Interpolate each subswath's noise vectors on the output lines
-        # Block vectors are re-indexed sequentially and extrapolated to fill any gaps beyond the first/last block up to the scene boundaries
+        # Block vectors are re-indexed sequentially and extrapolated to fill any gaps beyond the first/last block up to
+        # the scene boundaries
         subswath_extended = {}
         for subswath in subswaths:
             burst_indices = sorted(k[0] for k in noiseRangeVectors if k[1] == subswath)
@@ -495,7 +496,8 @@ def build_filename(header):
     filename = (
         f"denoise"
         f"-{header['missionId']}-{header['swath']}-{header['productType']}-{header['polarisation']}-"
-        f"{clean_time(header['startTime'])}-{clean_time(header['stopTime'])}-"  # remove all ":", "." and "-" from timestamps
+        # remove all ":", "." and "-" from timestamps
+        f"{clean_time(header['startTime'])}-{clean_time(header['stopTime'])}-"
         f"{header['absoluteOrbitNumber'].zfill(6)}-"  # add 0 padding
         f"{int(header['missionDataTakeId']):06x}-"  # convert mission datatake ID to hexadecimal
         f"{header['imageNumber']}.xml"

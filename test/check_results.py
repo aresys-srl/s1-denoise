@@ -146,7 +146,7 @@ def compare_xml(new_path: Path, ref_path: Path, rtol: float) -> tuple[bool, floa
                 if len(val_new) != len(val_ref):
                     first_diff = first_diff or f"{here}: {len(val_new)} values instead of {len(val_ref)}"
                     return
-                for i, (a, b) in enumerate(zip(val_new, val_ref)):
+                for i, (a, b) in enumerate(zip(val_new, val_ref, strict=True)):
                     rel = abs(a - b) / abs(b) if b != 0 else (0.0 if a == 0 else math.inf)
                     max_rel = max(max_rel, rel)
                     if rel > rtol and not first_diff:
@@ -156,7 +156,7 @@ def compare_xml(new_path: Path, ref_path: Path, rtol: float) -> tuple[bool, floa
                     first_diff
                     or f"{here}: {(new.text or '').strip()[:60]!r} instead of {(ref.text or '').strip()[:60]!r}"
                 )
-        for child_new, child_ref in zip(new, ref):
+        for child_new, child_ref in zip(new, ref, strict=True):
             walk(child_new, child_ref, here)
 
     try:

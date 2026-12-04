@@ -65,17 +65,16 @@ def read_noise_xml(path):
     pixels_list = []
     noise_list = []
 
+    def find(vec, tag):
+        """Find a child tag of a noise range vector, honouring the XML namespace."""
+        if ns:
+            return vec.find(f"ns:{tag}", ns)
+        return vec.find(tag)
+
     for vec in root.findall(search_path, ns):
-
-        def find(tag):
-            """Find a child tag of the current noise range vector, honouring the XML namespace."""
-            if ns:
-                return vec.find(f"ns:{tag}", ns)
-            return vec.find(tag)
-
-        az_time = PreciseDateTime.fromisoformat(find("azimuthTime").text)
-        pixels = np.array(list(map(float, find("pixel").text.split())))
-        noise = np.array(list(map(float, find("noiseRangeLut").text.split())))
+        az_time = PreciseDateTime.fromisoformat(find(vec, "azimuthTime").text)
+        pixels = np.array(list(map(float, find(vec, "pixel").text.split())))
+        noise = np.array(list(map(float, find(vec, "noiseRangeLut").text.split())))
 
         times.append(az_time)
         pixels_list.append(pixels)
@@ -104,7 +103,7 @@ def interpolate_noise(pixels_list, noise_list, common_pixels):
     """
 
     interp_noises = []
-    for pixels, noise in zip(pixels_list, noise_list):
+    for pixels, noise in zip(pixels_list, noise_list, strict=True):
         f = interp1d(
             pixels,
             noise,

@@ -75,8 +75,8 @@ def plot_cut_profiles(common_pixels, f_noise, f_denoise, cut_times_sec, product_
     """
     Plot the 1D noise range profiles and their difference at the given azimuth times.
 
-    One figure per azimuth time is saved as ``cut_profile_<t>s.png``: the top panel shows nominal and reconstructed noise
-    in dB, the bottom panel their difference, where points with a jump larger than 0.01 dB between adjacent pixels
+    One figure per azimuth time is saved as ``cut_profile_<t>s.png``: the top panel shows nominal and reconstructed
+    noise in dB, the bottom panel their difference, where points with a jump larger than 0.01 dB between adjacent pixels
     (subswath transitions) are masked.
 
     Parameters

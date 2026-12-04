@@ -1,13 +1,13 @@
 name: Release
 
-# - push of a tag starting with "v" (e.g. v1.0.0): build and test the package, run the
+# - push of a tag starting with "v" (e.g. v1.0.0): lint, build and test the package, run the
 #   integration tests, publish it to PyPI, create the GitHub release, save the outputs of the
 #   integration tests as reference for the next versions and publish the documentation to
 #   GitHub Pages
-# - push / pull request on main touching code, tests, packaging or documentation: build and
+# - push / pull request on main touching code, tests, packaging or documentation: lint, build and
 #   test the package, run the integration tests and build the documentation, without
 #   publishing anything (path filters are not evaluated for tag pushes)
-# - manual run: build and test the package, run the integration tests, build and publish the
+# - manual run: lint, build and test the package, run the integration tests, build and publish the
 #   documentation
 on:
   workflow_dispatch:
@@ -54,6 +54,29 @@ env:
   S1_DENOISE_REFERENCE_ROOT: /data/integration_tests/s1-denoise/reference_results
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Lint
+  # ---------------------------------------------------------------------------
+  # Check formatting and lint rules with Ruff (configuration in pyproject.toml). The Ruff
+  # version is pinned, so that a new release with new rules or a different style does not
+  # break the workflow: bump it deliberately, together with any fix it requires.
+  ruff:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: python -m pip install ruff==0.17.6
+      - run: ruff --version
+      - run: ruff format --check --diff .
+      - run: ruff check --output-format github .
+
   # ---------------------------------------------------------------------------
   # Package
   # ---------------------------------------------------------------------------
@@ -232,7 +255,7 @@ jobs:
   # Requires the "pypi" environment on GitHub and a matching trusted publisher
   # configured on PyPI for project "s1-denoise" (workflow: release.yml, environment: pypi).
   pypi:
-    needs: [build, integration_test_linux]
+    needs: [ruff, build, integration_test_linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 

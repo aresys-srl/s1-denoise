@@ -269,7 +269,8 @@ class JobOrder:
         """
         if manifest != jo_aux_file:
             denoise_logger.warning(
-                f"Using {jo_aux_file} for {prod}, while input data was processed with {manifest}. Calculated error could not be precise."
+                f"Using {jo_aux_file} for {prod}, while input data was processed with {manifest}. "
+                "Calculated error could not be precise."
             )
 
 

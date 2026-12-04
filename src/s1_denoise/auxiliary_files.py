@@ -83,8 +83,8 @@ class AuxiliaryFiles:
         """
         Read the calibration parameters from the AUX_CAL file into `calibration_parameters`.
 
-        For each ``(swath, polarisation)``, the azimuth antenna pattern values and count, the azimuth angle increment, the
-        noise calibration factor and the absolute calibration constant are stored.
+        For each ``(swath, polarisation)``, the azimuth antenna pattern values and count, the azimuth angle increment,
+        the noise calibration factor and the absolute calibration constant are stored.
 
         Raises
         ------
@@ -117,8 +117,8 @@ class AuxiliaryFiles:
         """
         Read the application LUTs and the processing parameters from the AUX_PP1 file.
 
-        Scaling LUTs are stored in `app_lut_values`; the per-swath gains (``swathParams``) and azimuth window coefficients
-        (``azimuthParams``) are stored in `processing_parameters`.
+        Scaling LUTs are stored in `app_lut_values`; the per-swath gains (``swathParams``) and azimuth window
+        coefficients (``azimuthParams``) are stored in `processing_parameters`.
 
         Raises
         ------

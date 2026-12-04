@@ -46,7 +46,8 @@ def db_to_linear(value, is_amplitude=False):
     value : float or array_like
         Value(s) in dB.
     is_amplitude : bool, optional
-        If True, an amplitude is returned (``10 ** (x / 20)``), otherwise a power (``10 ** (x / 10)``). Default is False.
+        If True, an amplitude is returned (``10 ** (x / 20)``), otherwise a power (``10 ** (x / 10)``).
+        Default is False.
 
     Returns
     -------

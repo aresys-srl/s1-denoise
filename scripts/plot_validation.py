@@ -371,7 +371,7 @@ def box_plot(errors, ylabel, path):
     data = [errors[key] for key in keys]
 
     fig, ax = plt.subplots(figsize=(max(5.5, 0.9 * len(keys) + 1.5), 3.9))
-    for position, ((_, mode), values) in enumerate(zip(keys, data)):
+    for position, ((_, mode), values) in enumerate(zip(keys, data, strict=True)):
         color = MODE_COLORS[mode]
         ax.boxplot(
             values,

@@ -25,9 +25,11 @@ from s1_denoise.baq_decoder import decode_baq_packet, quads_to_complex
 from s1_denoise.exceptions import UnsupportedProductError
 from s1_denoise.logger import denoise_logger
 
-# Seconds between the GPS time epoch (1980-01-06T00:00:00) used by the "Coarse Time"/"Fine Time" packet fields and PreciseDateTime's own epoch (1985-01-01T00:00:00 UTC).
+# Seconds between the GPS time epoch (1980-01-06T00:00:00) used by the "Coarse Time"/"Fine Time" packet fields
+# and PreciseDateTime's own epoch (1985-01-01T00:00:00 UTC).
 _GPS_EPOCH_TO_PRECISEDATETIME_EPOCH_SEC = 157420800.0
-# GPS-UTC leap second offset. Constant since the last leap second insertion on 2016-12-31; would need bumping if IERS schedules a new one.
+# GPS-UTC leap second offset. Constant since the last leap second insertion on 2016-12-31; would need bumping if
+# IERS schedules a new one.
 _GPS_UTC_LEAP_SECONDS = 18
 
 
@@ -162,7 +164,9 @@ def _channel_lines(dat_path: Path):
                     burst_meta = chunk_meta
                     burst_lines = []
                     for packet_num, num_quads in zip(
-                        burst_meta.index.get_level_values("Packet Number"), burst_meta["Number of Quads"].astype(int)
+                        burst_meta.index.get_level_values("Packet Number"),
+                        burst_meta["Number of Quads"].astype(int),
+                        strict=True,
                     ):
                         start, length = bounds[packet_num]
                         fh.seek(start)
@@ -177,7 +181,7 @@ def _channel_lines(dat_path: Path):
 
                 data["lines"].extend(burst_lines)
                 data["times"].extend(
-                    _packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"])
+                    _packet_time(c, f) for c, f in zip(burst_meta["Coarse Time"], burst_meta["Fine Time"], strict=True)
                 )
                 data["burst_sizes"].append(len(burst_lines))
 
@@ -235,10 +239,10 @@ def filter_rank_echoes(noise: dict, mission_id: str):
     -----
     For S1A/B, the spikes in the first burst of the data-take are removed for IW1 and EW1 (second value), the last EW1
     value is removed (possible nadir returns), and values biased by calibration pulses are discarded in an alternating
-    pattern for IW1, IW2 and IW3. For all missions, EW2 values (except the first) are replaced in place with the EW3 ones
-    of the same polarization. If EW3 is missing, the EW2 values are kept; if the two sequences have different lengths,
-    only the overlapping values are replaced, so that EW2 times and values stay aligned. A warning is issued in both
-    cases.
+    pattern for IW1, IW2 and IW3. For all missions, EW2 values (except the first) are replaced in place with the EW3
+    ones of the same polarization. If EW3 is missing, the EW2 values are kept; if the two sequences have different
+    lengths, only the overlapping values are replaced, so that EW2 times and values stay aligned. A warning is issued
+    in both cases.
     """
 
     filtered = {}
@@ -281,7 +285,7 @@ def filter_rank_echoes(noise: dict, mission_id: str):
 
     # for EW2, substitute noise values with ones from EW3
     keys_to_replace = [k for k in filtered if k[0] == "EW2"]
-    for subswath, pol in keys_to_replace:
+    for _subswath, pol in keys_to_replace:
         if ("EW3", pol) not in filtered:
             denoise_logger.warning(f"EW3 noise not available for polarization {pol}: EW2 rank echoes are not replaced")
             continue

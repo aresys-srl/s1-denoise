@@ -8,7 +8,7 @@
 #show: aresys-doc.with(
   title: "Sentinel-1 Level 1 Noise Processor",
   subtitle: "Denoising vectors update",
-  date: "24/11/2026",
+  date: "14/12/2026",
   ref: "ARE-030845",
   mpc-nom: "DI-MPC-E25",
   mpc-ref: "MPC-0680",
@@ -33,7 +33,7 @@
     [26/05/2026], [1.1], [*Release of version 1.0.1:* introduced I/Q Bias Correction for L0N noise power extraction, improved sub-swath merging strategy for GRD products], [M. Abatangelo, \ B. Mai],
     [22/07/2026], [1.2], [*Release of version 1.0.2:* removed processor's dependency on the statically linked C++ binary and private wheels], [M. Abatangelo, \ B. Mai],
     [06/11/2026], [1.3], [*Release of version 1.1.0:* changed algorithm for noise pulse discarding, azimuth FM rate selection per block for GRD products], [M. Abatangelo, \ B. Mai],
-    [24/11/2026], [1.4], [*Release of version 1.2.0:* added validity check on PG products, added support for SM and WV products], [M. Abatangelo, \ B. Mai],
+    [14/12/2026], [1.4], [*Release of version 1.2.0:* added validity check on PG products, added support for SM and WV products], [M. Abatangelo, \ B. Mai],
   ),
   flag_change_history: true,
   flag_list_of_tables: false,

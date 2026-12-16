@@ -3,9 +3,11 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 [![Python 3.11-3.14](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](https://python.org)
 [![PyPI - Version](https://img.shields.io/pypi/v/s1-denoise)](https://pypi.org/project/s1-denoise/)
-[![Release CI](https://github.com/aresys-srl/s1-denoise/actions/workflows/release.yml/badge.svg)](https://github.com/aresys-srl/s1-denoise/actions/workflows/release.yml)
 
 The S1 L1N Processor reconstructs the thermal noise range vectors of Sentinel-1 Level 1 products (IW, EW and Stripmap SLC and GRD, Wave mode SLC) and writes them as XML files in the standard Sentinel-1 noise annotation format. The noise power can optionally be refined with the associated Level 0 Noise (L0N) product. When the SAFE product contains the nominal noise annotations, the Mean Absolute Error (MAE) and maximum absolute error in dB against them are reported.
+
+> [!IMPORTANT]
+> This repository is a read-only copy of the source code. Development, releases, issues and pull requests are handled only in the official repository: <https://github.com/aresys-srl/s1-denoise>.
 
 > [!NOTE]
 > The processor has been developed by [Aresys](https://www.aresys.it/) within the Copernicus Sentinel-1 SAR Mission Performance Cluster (SAR-MPC), under contract with the European Space Agency (ESA). See [Acknowledgements](#acknowledgements).
@@ -18,7 +20,6 @@ Requires Python 3.11-3.14:
 pip install s1-denoise
 ```
 
-The wheel is also attached to each [GitHub release](https://github.com/aresys-srl/s1-denoise/releases).
 This installs the `denoise` command into the active Python environment.
 
 ## Usage
@@ -31,7 +32,7 @@ The `denoise` command processes the L1 products listed in a Job Order XML file (
 denoise "/path/to/job/order.xml"
 ```
 
-A template is provided in [`templates/JobOrder.xml`](templates/JobOrder.xml). See the [Job Order documentation](https://opensource.aresys.it/s1-denoise/user-guide/job-order/) for details.
+A Job Order template is available in the official repository.
 
 ### Python API
 
@@ -70,7 +71,6 @@ for channel in channels:  # one per polarisation (and per swath for SLC products
 ```
 
 Unlike the `denoise` command, both functions raise Python exceptions instead of exiting with code 128 and create no `denoise.log` file in the working directory.
-See the [API reference](https://opensource.aresys.it/s1-denoise/API/reference/) for details.
 
 ## Visualisation
 
@@ -97,9 +97,3 @@ Views and opinions expressed are however those of the author(s) only and the Eur
 </p>
 
 The figures in the documentation contain modified Copernicus Sentinel data processed by Aresys.
-
-## Useful links
-
-📖 **Documentation:** <https://opensource.aresys.it/s1-denoise/>
-
-📄 **Technical Note:** [MPC-0680 – S1 L1 Noise Processor TN, issue 1.4](technical_note/SAR-MPC-0680-ARE-030845_S1_L1_Noise_Processor_TN_v1_4.pdf)

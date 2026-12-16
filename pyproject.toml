@@ -32,10 +32,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/aresys-srl/s1-denoise"
-Documentation = "https://opensource.aresys.it/s1-denoise/"
 Repository = "https://github.com/aresys-srl/s1-denoise"
 Issues = "https://github.com/aresys-srl/s1-denoise/issues"
-Changelog = "https://opensource.aresys.it/s1-denoise/API/changelog/"
 
 [project.scripts]
 denoise = "s1_denoise.__main__:main"

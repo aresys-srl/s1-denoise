@@ -13,7 +13,7 @@ noise range vectors of Sentinel-1 IW, EW and Stripmap Level 1 products (both SLC
 and writes them to XML files that follow the standard Sentinel-1 noise annotation format. The reconstructed vectors can then be compared against the nominal noise
 annotations embedded in the SAFE product to assess the noise estimation quality.
 
-The processor was developed by Aresys in the framework of the Evolution #25 of the Sentinel-1 SAR Mission Performance
+The processor was developed by [Aresys](https://www.aresys.it/) in the framework of the Evolution #25 of the Sentinel-1 SAR Mission Performance
 Cluster (MPC) contract. Its purpose is to allow the **retro-calibration of the denoising vectors**, in particular:
 
 - to generate more accurate denoising vectors for S1 products generated before 26/06/2018 (IPF 2.91 deployment,
@@ -67,8 +67,18 @@ denoise "/path/to/job/order.xml"
 
 ## Acknowledgements
 
-The S1 L1N processor has been developed by [Aresys](https://www.aresys.it/) in the framework of the Copernicus Sentinel-1 SAR Mission Performance Cluster (SAR-MPC) service, under contract with the European Space Agency (ESA), as part of Evolution #25 of the MPC activities. The Copernicus programme is funded by the European Union.
+This software was developed in the framework of the SAR Mission Performance Cluster (MPC) Service as part of Evolution #25 of the MPC activities.
 
-The views expressed in this repository and in its documentation can in no way be taken to reflect the official opinion of the European Union or of ESA.
+The SAR MPC Service is financed by the European Union, through the Copernicus Programme implemented by ESA.
+
+Views and opinions expressed are however those of the author(s) only and the European Commission and/or ESA cannot be held responsible for any use which may be made of the information contained therein.
+
+<p align="center">
+  <img src="assets/logos/esa.png" width="150" alt="ESA">
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/logos/copernicus.png" width="132" alt="Copernicus">
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/logos/sar-mpc-transparent.png" width="234" alt="SAR-MPC">
+</p>
 
 The figures in the documentation contain modified Copernicus Sentinel data processed by Aresys.
